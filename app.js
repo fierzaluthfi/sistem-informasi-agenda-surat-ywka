@@ -8,7 +8,7 @@
 // Pembersihan Cache Versi Baru Otomatis (Mencegah Stale Corrupted LocalStorage)
 (function () {
   try {
-    const CURRENT_VERSION = "3.26";
+    const CURRENT_VERSION = "3.27";
     const savedVersion = localStorage.getItem("sias_app_version");
     if (savedVersion !== CURRENT_VERSION) {
       localStorage.removeItem("cache_surat_masuk_2026");
@@ -38,7 +38,7 @@ const REQUIRED_APPS_SCRIPT_MINOR = 3.8; // Versi minimum Apps Script agar penemp
 
 // Konfigurasi Notifikasi Laporan Bukti Kerja WhatsApp
 const DEFAULT_WA_PHONE = "62895328047492"; // Nomor Pribadi Admin Fierza (+62895328047492 / 0895328047492)
-const DEFAULT_WA_PETUGAS = "Fierza (Admin TAS YWKA)";
+const DEFAULT_WA_PETUGAS = "Fierza Luthfi Avjadistia, S.Tr.Kom. (Admin TAS YWKA)";
 
 // State Global Aplikasi
 let state = {
@@ -855,14 +855,96 @@ const REAL_DRIVE_TEMPLATES = [
 ];
 
 // ===================================================================
-// MODUL AUTENTIKASI & KEAMANAN SMAS YWKA BANDUNG
+// MODUL AUTENTIKASI & KEAMANAN MULTI-USER SMAS YWKA BANDUNG
 // ===================================================================
+const APP_USERS = [
+  {
+    id: "user-fierza",
+    username: "fierza",
+    aliases: ["admin", "fierza", "fierzaluthfi"],
+    name: "Fierza Luthfi Avjadistia, S.Tr.Kom.",
+    shortName: "Fierza L., S.Tr.Kom.",
+    role: "Admin Tata Usaha / IT",
+    badge: "Admin TAS",
+    color: "#2563eb",
+    avatarIcon: "fa-solid fa-user-shield"
+  },
+  {
+    id: "user-mira",
+    username: "mira",
+    aliases: ["mira", "mira.andani", "miraandani"],
+    name: "Mira Andani, S.E",
+    shortName: "Mira Andani, S.E",
+    role: "Kepala Urusan Tata Usaha",
+    badge: "Kepala TU",
+    color: "#7c3aed",
+    avatarIcon: "fa-solid fa-user-tie"
+  },
+  {
+    id: "user-tristantio",
+    username: "tristantio",
+    aliases: ["tristantio", "bierhoff", "tristantiobierhoff"],
+    name: "Tristantio Bierhoff Kurnia, S.Kom.",
+    shortName: "Tristantio B. K., S.Kom.",
+    role: "Staf Tata Usaha / IT",
+    badge: "Staf TU",
+    color: "#059669",
+    avatarIcon: "fa-solid fa-user-check"
+  }
+];
+
 const AUTH_CONFIG = {
   defaultUsername: "admin",
   defaultPassword: "ywka2026",
   sessionKey: "sma_ywka_auth_session",
   customPasswordKey: "sma_ywka_custom_password"
 };
+
+function findUserByUsername(inputUser) {
+  if (!inputUser) return APP_USERS[0];
+  const cleaned = String(inputUser).toLowerCase().trim();
+  const found = APP_USERS.find(u => u.username === cleaned || (u.aliases && u.aliases.includes(cleaned)));
+  return found || APP_USERS[0];
+}
+
+function getCurrentUser() {
+  try {
+    const raw = localStorage.getItem("sias_current_user") || sessionStorage.getItem("sias_current_user");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.name) return parsed;
+    }
+  } catch (e) {}
+  const sessionUser = localStorage.getItem(AUTH_CONFIG.sessionKey) || sessionStorage.getItem(AUTH_CONFIG.sessionKey);
+  return findUserByUsername(sessionUser);
+}
+
+function updateLoggedInUserUI(user) {
+  if (!user) user = APP_USERS[0];
+  state.currentUser = user;
+
+  const topNavName = document.getElementById("topNavUserName");
+  if (topNavName) {
+    topNavName.textContent = user.shortName || user.name;
+    topNavName.title = `${user.name} (${user.role})`;
+  }
+
+  const sidebarName = document.getElementById("sidebarUserName");
+  if (sidebarName) {
+    sidebarName.textContent = user.name;
+    sidebarName.title = `${user.name} - ${user.role}`;
+  }
+
+  const settingsActive = document.getElementById("settingsActiveUserName");
+  if (settingsActive) {
+    settingsActive.textContent = `${user.name} (${user.role})`;
+  }
+
+  const genPetugas = document.getElementById("genPetugas");
+  if (genPetugas && (!genPetugas.value || genPetugas.value === "Admin TU" || genPetugas.value === "Admin Tata Usaha")) {
+    genPetugas.value = user.name;
+  }
+}
 
 function getActiveAdminPassword() {
   return localStorage.getItem(AUTH_CONFIG.customPasswordKey) || AUTH_CONFIG.defaultPassword;
@@ -878,6 +960,8 @@ function checkAuthState() {
   const loggedIn = isAuthenticated();
 
   if (loggedIn) {
+    const user = getCurrentUser();
+    updateLoggedInUserUI(user);
     if (loginScreen) {
       loginScreen.classList.add("hidden");
     }
@@ -936,7 +1020,7 @@ function initAuthModule() {
     });
   }
 
-  // 3. Tombol Akses Cepat Live Demo (Autofill & Login Seketika)
+  // 3. Tombol Akses Cepat Live Demo & Pilihan Akun Petugas
   if (btnAutofill && inputUsername && inputPassword && formLogin) {
     btnAutofill.addEventListener("click", () => {
       inputUsername.value = AUTH_CONFIG.defaultUsername;
@@ -948,6 +1032,21 @@ function initAuthModule() {
       }, 200);
     });
   }
+
+  const userChips = document.querySelectorAll(".btn-user-chip");
+  userChips.forEach(chip => {
+    chip.addEventListener("click", () => {
+      const uName = chip.getAttribute("data-user");
+      const matched = findUserByUsername(uName);
+      if (inputUsername) inputUsername.value = matched.username;
+      if (inputPassword) inputPassword.value = getActiveAdminPassword();
+      if (checkRemember) checkRemember.checked = true;
+      showToast(`⚡ Mengisi login sebagai: ${matched.name}`, "info");
+      setTimeout(() => {
+        formLogin.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+      }, 200);
+    });
+  });
 
   // --- KEAMANAN CYBER: RATE LIMITING & ANTI-BRUTE FORCE LOGIN ---
   const MAX_LOGIN_ATTEMPTS = 5;
@@ -1012,16 +1111,21 @@ function initAuthModule() {
       const enteredPass = inputPassword?.value || "";
       const validPass = getActiveAdminPassword();
 
-      if (enteredUser.toLowerCase() === AUTH_CONFIG.defaultUsername && enteredPass === validPass) {
+      const matchedUser = findUserByUsername(enteredUser);
+      const isKnownUser = APP_USERS.some(u => 
+        u.username === enteredUser.toLowerCase() || 
+        (u.aliases && u.aliases.includes(enteredUser.toLowerCase()))
+      );
+
+      if ((isKnownUser || enteredUser.toLowerCase() === "admin") && enteredPass === validPass) {
         clearLoginLockout();
         const isRemember = checkRemember ? checkRemember.checked : true;
-        if (isRemember) {
-          localStorage.setItem(AUTH_CONFIG.sessionKey, enteredUser);
-        } else {
-          sessionStorage.setItem(AUTH_CONFIG.sessionKey, enteredUser);
-        }
+        const storage = isRemember ? localStorage : sessionStorage;
+        storage.setItem(AUTH_CONFIG.sessionKey, matchedUser.username);
+        storage.setItem("sias_current_user", JSON.stringify(matchedUser));
 
-        showToast("✅ Login Berhasil! Selamat datang, Admin Tata Usaha SMAS YWKA.", "success");
+        updateLoggedInUserUI(matchedUser);
+        showToast(`✅ Login Berhasil! Selamat datang, ${matchedUser.name}.`, "success");
         checkAuthState();
       } else {
         const failRes = recordFailedLoginAttempt();
@@ -1042,6 +1146,8 @@ function initAuthModule() {
   function executeLogout() {
     localStorage.removeItem(AUTH_CONFIG.sessionKey);
     sessionStorage.removeItem(AUTH_CONFIG.sessionKey);
+    localStorage.removeItem("sias_current_user");
+    sessionStorage.removeItem("sias_current_user");
     showToast("👋 Anda berhasil keluar (Logout) dari sistem.", "info");
     checkAuthState();
   }

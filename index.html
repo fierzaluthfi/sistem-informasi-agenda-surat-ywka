@@ -24,7 +24,7 @@
   <!-- Font Awesome Icons -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   
-  <link rel="stylesheet" href="style.css?v=3.26">
+  <link rel="stylesheet" href="style.css?v=3.27">
 </head>
 <body>
   <!-- ================= PORTAL LOGIN RESMI SMAS YWKA ================= -->
@@ -82,19 +82,38 @@
           <span>Masuk ke Sistem</span>
         </button>
 
-        <!-- Live Demo Fast Access Box -->
+        <!-- Live Demo Fast Access Box / Pilihan Pengguna Resmi -->
         <div class="login-demo-helper">
           <div class="demo-helper-header">
-            <i class="fa-solid fa-bolt text-amber"></i>
-            <span>Akses Cepat Live Demo:</span>
+            <i class="fa-solid fa-users text-amber"></i>
+            <span>Pilih Pengguna / Akses Cepat:</span>
           </div>
-          <div class="demo-helper-body">
-            Username: <code>admin</code> &bull; Password: <code>ywka2026</code>
+          <div class="user-select-chips">
+            <button type="button" class="btn-user-chip" data-user="fierza" title="Masuk sebagai Fierza Luthfi Avjadistia, S.Tr.Kom.">
+              <i class="fa-solid fa-user-shield" style="color: #2563eb;"></i>
+              <div class="user-chip-text">
+                <span class="user-chip-name">Fierza Luthfi Avjadistia, S.Tr.Kom.</span>
+                <span class="user-chip-role">Admin Tata Usaha / IT &bull; <code>fierza</code></span>
+              </div>
+            </button>
+            <button type="button" class="btn-user-chip" data-user="mira" title="Masuk sebagai Mira Andani, S.E">
+              <i class="fa-solid fa-user-tie" style="color: #7c3aed;"></i>
+              <div class="user-chip-text">
+                <span class="user-chip-name">Mira Andani, S.E</span>
+                <span class="user-chip-role">Kepala Urusan Tata Usaha &bull; <code>mira</code></span>
+              </div>
+            </button>
+            <button type="button" class="btn-user-chip" data-user="tristantio" title="Masuk sebagai Tristantio Bierhoff Kurnia, S.Kom.">
+              <i class="fa-solid fa-user-check" style="color: #059669;"></i>
+              <div class="user-chip-text">
+                <span class="user-chip-name">Tristantio Bierhoff Kurnia, S.Kom.</span>
+                <span class="user-chip-role">Staf Tata Usaha / IT &bull; <code>tristantio</code></span>
+              </div>
+            </button>
           </div>
-          <button type="button" class="btn-autofill-demo" id="btnAutofillDemo">
-            <i class="fa-solid fa-wand-magic-sparkles"></i>
-            <span>Isi Otomatis & Masuk Langsung</span>
-          </button>
+          <div class="demo-helper-footer" style="margin-top: 6px; font-size: 11.5px; color: #64748b; text-align: center;">
+            Password default: <code>ywka2026</code> &bull; Klik salah satu nama di atas untuk masuk langsung
+          </div>
         </div>
       </form>
 
@@ -734,7 +753,7 @@
                 <div class="form-row">
                   <div class="form-group flex-1">
                     <label for="genPetugas" class="form-label">Petugas / PIC / Pengelola</label>
-                    <input type="text" id="genPetugas" class="form-control" placeholder="Contoh: BU ADE / BU ELVIRA / MIRA / Ayah Irwin">
+                    <input type="text" id="genPetugas" class="form-control" list="listPetugasTAS" placeholder="Pilih atau ketik nama petugas...">
                   </div>
 
                   <div class="form-group flex-1">
@@ -1029,7 +1048,7 @@
                     </div>
                     <div>
                       <label for="inputWaPetugas" class="form-label font-semibold" style="font-size: 12.5px;">Nama Petugas / Identitas TAS:</label>
-                      <input type="text" id="inputWaPetugas" class="form-control" placeholder="Fierza (Admin TAS YWKA)" value="Fierza (Admin TAS YWKA)">
+                      <input type="text" id="inputWaPetugas" class="form-control" list="listPetugasTAS" placeholder="Fierza Luthfi Avjadistia, S.Tr.Kom. (Admin TAS YWKA)" value="Fierza Luthfi Avjadistia, S.Tr.Kom. (Admin TAS YWKA)">
                       <small class="helper-text">Nama admin yang tercantum dalam format laporan bukti kerja.</small>
                     </div>
                   </div>
@@ -1112,7 +1131,13 @@
               <div class="panel-card" style="margin-top: 18px; border: 1px solid #e2e8f0; border-radius: 12px; padding: 18px; background: #ffffff;">
                 <h3 class="side-card-title"><i class="fa-solid fa-user-shield text-primary"></i> Akun Login & Keamanan Portal</h3>
                 <div style="font-size: 13px; color: #475569; margin-bottom: 12px; line-height: 1.5;">
-                  Akun aktif: <strong>Admin Tata Usaha</strong> (Username: <code>admin</code>). Anda dapat mengubah password akun ini kapan saja di bawah ini.
+                  Pengguna terdaftar di portal ini:
+                  <ul style="margin: 6px 0 10px 18px; padding: 0; line-height: 1.6; font-size: 12.5px;">
+                    <li><strong>Mira Andani, S.E</strong> &mdash; Kepala Urusan Tata Usaha (Username: <code>mira</code>)</li>
+                    <li><strong>Fierza Luthfi Avjadistia, S.Tr.Kom.</strong> &mdash; Admin Tata Usaha / IT (Username: <code>fierza</code> / <code>admin</code>)</li>
+                    <li><strong>Tristantio Bierhoff Kurnia, S.Kom.</strong> &mdash; Staf Tata Usaha / IT (Username: <code>tristantio</code>)</li>
+                  </ul>
+                  Pengguna aktif saat ini: <strong id="settingsActiveUserName">Fierza Luthfi Avjadistia, S.Tr.Kom.</strong>
                 </div>
                 <div class="form-group" style="margin-bottom: 10px;">
                   <label class="form-label font-bold" for="settingsAdminPassword">Password Admin:</label>
@@ -1599,10 +1624,16 @@
                   <div class="rekap-sig-nip">Kepala Sekolah</div>
                 </div>
                 <div class="rekap-sig-col">
-                  <div class="rekap-sig-role">Petugas Administrasi Persuratan,<br><strong>Kepala Urusan Tata Usaha</strong></div>
+                  <div class="rekap-sig-role">Menyetujui,<br><strong>Kepala Urusan Tata Usaha</strong></div>
                   <div class="rekap-sig-space"></div>
                   <div class="rekap-sig-name"><strong>Mira Andani, S.E</strong></div>
                   <div class="rekap-sig-nip">Kepala Tata Usaha</div>
+                </div>
+                <div class="rekap-sig-col">
+                  <div class="rekap-sig-role">Petugas Administrasi Persuratan,<br><strong>Pengelola Arsip &amp; Agenda</strong></div>
+                  <div class="rekap-sig-space"></div>
+                  <div class="rekap-sig-name"><strong>Fierza Luthfi Avjadistia, S.Tr.Kom.</strong></div>
+                  <div class="rekap-sig-nip">Staf Tata Usaha</div>
                 </div>
               </div>
             </div>
@@ -1718,7 +1749,7 @@
           <div class="form-row">
             <div class="form-group flex-1">
               <label for="editKeluarPetugas" class="form-label">Petugas / PIC / Pengelola</label>
-              <input type="text" id="editKeluarPetugas" class="form-control" placeholder="Contoh: BU ELVIRA / BU ADE">
+              <input type="text" id="editKeluarPetugas" class="form-control" list="listPetugasTAS" placeholder="Pilih atau ketik nama petugas...">
             </div>
 
             <div class="form-group flex-1">
@@ -2366,7 +2397,7 @@
                 <option value="keep" selected>(Tetap / Jangan Diubah)</option>
                 <option value="change">Ganti Petugas...</option>
               </select>
-              <input type="text" id="batchEditPetugasInput" class="form-input" placeholder="Nama petugas (misal: Bunda Ade)" style="display: none; margin-top: 8px;">
+              <input type="text" id="batchEditPetugasInput" class="form-input" list="listPetugasTAS" placeholder="Pilih atau ketik nama petugas..." style="display: none; margin-top: 8px;">
             </div>
           </div>
 
@@ -2774,6 +2805,14 @@
     </div>
   </div>
 
+  <!-- Datalist Petugas Tata Usaha SMAS YWKA Bandung -->
+  <datalist id="listPetugasTAS">
+    <option value="Fierza Luthfi Avjadistia, S.Tr.Kom.">Admin Tata Usaha / IT</option>
+    <option value="Mira Andani, S.E">Kepala Urusan Tata Usaha</option>
+    <option value="Tristantio Bierhoff Kurnia, S.Kom.">Staf Tata Usaha / IT</option>
+    <option value="Syarif Hasanudin, S.Pd., Gr., M.M.">Kepala SMA YWKA Bandung</option>
+  </datalist>
+
   <!-- Container Cetak Bersih Disposisi Gabungan (Disembunyikan di layar, ditampilkan saat print) -->
   <div id="batchPrintArea" style="display: none;"></div>
 
@@ -2786,6 +2825,6 @@
   </script>
   <!-- pdf-lib: Untuk menyisipkan watermark ke berkas PDF Surat Masuk sebelum upload ke Drive -->
   <script src="pdf-lib.min.js"></script>
-  <script src="app.js?v=3.26"></script>
+  <script src="app.js?v=3.27"></script>
 </body>
 </html>
