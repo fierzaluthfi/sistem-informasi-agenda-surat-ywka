@@ -8,7 +8,7 @@
 // Pembersihan Cache Versi Baru Otomatis (Mencegah Stale Corrupted LocalStorage)
 (function () {
   try {
-    const CURRENT_VERSION = "3.27";
+    const CURRENT_VERSION = "3.28";
     const savedVersion = localStorage.getItem("sias_app_version");
     if (savedVersion !== CURRENT_VERSION) {
       localStorage.removeItem("cache_surat_masuk_2026");
@@ -156,8 +156,10 @@ function getItemMonth(item) {
   const romanIdx = ROMAN_MONTHS.indexOf(romanStr);
   const romanMonth = romanIdx !== -1 ? (romanIdx + 1) : null;
 
-  // 2. Cek Tanggal Surat / Tanggal Diterima
-  const dateStr = item.tanggal || item.tglSurat || item.tglMasuk || "";
+  // 2. Cek Tanggal: Untuk Surat Masuk prioritaskan Tanggal Diterima (tglMasuk) sebelum Tanggal Surat (tglSurat)
+  const tglMasukVal = (item.tglMasuk && String(item.tglMasuk).trim() !== "-") ? String(item.tglMasuk).trim() : "";
+  const tglSuratVal = (item.tglSurat && String(item.tglSurat).trim() !== "-") ? String(item.tglSurat).trim() : "";
+  const dateStr = item.tanggal || tglMasukVal || tglSuratVal || "";
   const dateMonth = extractMonthFromDateString(dateStr);
 
   // Jika keduanya ada dan selaras
@@ -6019,8 +6021,8 @@ function renderRekapBulanan(monthInt) {
 
   if (tbodyMasuk) {
     const sortedMasuk = [...listMasuk].sort((a, b) => {
-      const numA = parseInt(String(a.noAgenda || a.noUrut || "").replace(/\D/g, ""), 10) || 0;
-      const numB = parseInt(String(b.noAgenda || b.noUrut || "").replace(/\D/g, ""), 10) || 0;
+      const numA = parseInt(String(a.noUrut || a.noAgenda || "").replace(/\D/g, ""), 10) || 0;
+      const numB = parseInt(String(b.noUrut || b.noAgenda || "").replace(/\D/g, ""), 10) || 0;
       return numA - numB;
     });
 
@@ -6033,13 +6035,18 @@ function renderRekapBulanan(monthInt) {
           ? `<span style="color: #059669; font-weight: 600;"><i class="fa-solid fa-cloud-arrow-up"></i> Ada</span>`
           : `<span style="color: #94a3b8;">-</span>`;
         const disposisiText = m.keterangan ? escapeHtml(m.keterangan) : `<span style="color: #94a3b8;">-</span>`;
+        const tglDiterimaRaw = (m.tglMasuk && String(m.tglMasuk).trim() !== "-")
+          ? m.tglMasuk
+          : (m.tglSurat || m.tanggal || "");
+        const tglDiterimaDisp = tglDiterimaRaw ? formatDateIndo(tglDiterimaRaw) : "-";
+        const nomorSuratAsal = m.noAgenda || m.nomorSurat || m.nomorLengkap || "-";
 
         htmlMasuk += `
           <tr>
             <td style="text-align: center; color: #64748b;">${idx + 1}</td>
-            <td style="text-align: center; font-weight: 700; font-family: 'JetBrains Mono', monospace;">${escapeHtml(String(m.noAgenda || m.noUrut || "-"))}</td>
-            <td style="font-size: 10.5px;">${escapeHtml(m.tanggal || m.tglSurat || m.tglMasuk || "-")}</td>
-            <td style="font-family: 'JetBrains Mono', monospace; font-size: 10.5px;">${escapeHtml(m.nomorSurat || m.nomorLengkap || "-")}</td>
+            <td style="text-align: center; font-weight: 700; font-family: 'JetBrains Mono', monospace;">${escapeHtml(String(m.noUrut || m.noAgenda || "-"))}</td>
+            <td style="font-size: 10.5px;">${escapeHtml(tglDiterimaDisp)}</td>
+            <td style="font-family: 'JetBrains Mono', monospace; font-size: 10.5px;">${escapeHtml(nomorSuratAsal)}</td>
             <td><strong>${escapeHtml(m.perihal || "-")}</strong></td>
             <td style="font-size: 10.5px;">${escapeHtml(m.dari || "-")}</td>
             <td style="font-size: 10.5px;">${disposisiText}</td>
@@ -6092,15 +6099,15 @@ function exportRekapBulananCsv(monthInt) {
   const mName = MONTH_NAMES[m - 1] || "Bulan";
 
   const listKeluar = (state.suratKeluar || []).filter(s => getItemMonth(s) === m);
-  const listMasuk = (state.suratMasuk || []).filter(m => getItemMonth(m) === m);
+  const listMasuk = (state.suratMasuk || []).filter(item => getItemMonth(item) === m);
 
   const rows = [];
   listKeluar.forEach(s => {
     rows.push({
       "Tipe": "Surat Keluar",
       "No Agenda": s.noAgenda || s.noUrut || "",
-      "Tanggal": s.tanggal || "",
-      "Nomor Surat Lengkap": s.nomorLengkap || "",
+      "Tanggal (Keluar / Diterima)": s.tanggal ? formatDateIndo(s.tanggal) : "",
+      "Nomor Surat": s.nomorLengkap || "",
       "Perihal": s.perihal || "",
       "Ditujukan Kepada": s.kepada || "",
       "Dari": s.dari || "SMA YWKA Bandung",
@@ -6110,14 +6117,17 @@ function exportRekapBulananCsv(monthInt) {
   });
 
   listMasuk.forEach(item => {
+    const tglDiterimaRaw = (item.tglMasuk && String(item.tglMasuk).trim() !== "-")
+      ? item.tglMasuk
+      : (item.tglSurat || item.tanggal || "");
     rows.push({
       "Tipe": "Surat Masuk",
-      "No Agenda": item.noAgenda || item.noUrut || "",
-      "Tanggal": item.tanggal || item.tglSurat || item.tglMasuk || "",
-      "Nomor Surat Asal": item.nomorSurat || item.nomorLengkap || "",
+      "No Agenda": item.noUrut || item.noAgenda || "",
+      "Tanggal (Keluar / Diterima)": tglDiterimaRaw ? formatDateIndo(tglDiterimaRaw) : "",
+      "Nomor Surat": item.noAgenda || item.nomorSurat || item.nomorLengkap || "",
       "Perihal": item.perihal || "",
       "Ditujukan Kepada": item.kepada || "Kepala SMA YWKA Bandung",
-      "Dari (Pengirim)": item.dari || "",
+      "Dari": item.dari || "",
       "Kode Klasifikasi": item.kodeKlasifikasi || "",
       "Status Berkas Drive": hasDriveFileAttached(item) ? "Tersedia di Drive" : "Belum Ada"
     });
