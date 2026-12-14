@@ -43,7 +43,7 @@ jobs:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
         run: |
           mkdir -p apps-script-dist
-          cp google-apps-script.js apps-script-dist/Code.js
+          cp google-apps-script.js apps-script-dist/Kode.js
           cp .github/apps-script/appsscript.json apps-script-dist/appsscript.json
 
           printf '%s\n' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
