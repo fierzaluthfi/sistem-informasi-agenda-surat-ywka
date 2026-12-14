@@ -8,7 +8,7 @@
 // Pembersihan Cache Versi Baru Otomatis (Mencegah Stale Corrupted LocalStorage)
 (function () {
   try {
-    const CURRENT_VERSION = "3.29";
+    const CURRENT_VERSION = "3.30";
     const savedVersion = localStorage.getItem("sias_app_version");
     if (savedVersion !== CURRENT_VERSION) {
       localStorage.removeItem("cache_surat_masuk_2026");
@@ -5284,8 +5284,13 @@ async function handleCreateSuratKeluar(e) {
   if (state.stagedFileKeluar) {
     try {
       fileBase64 = await readFileAsBase64(state.stagedFileKeluar);
-      fileName = state.stagedFileKeluar.name;
       fileMime = state.stagedFileKeluar.type;
+      fileName = formatStandardDriveFileName({
+        no: noAgenda,
+        perihal: txtPerihal.value.trim(),
+        origFileName: state.stagedFileKeluar.name,
+        mimeType: fileMime
+      });
     } catch (err) {
       console.warn("Gagal membaca file upload:", err);
     }
@@ -5574,8 +5579,13 @@ async function handleCreateSuratMasuk(e) {
         const wmDate = formattedTglTerima || tglTerima || formattedTglSurat || tglSurat || "";
         const fileToUpload = await addWatermarkToPdfFile(state.stagedFileMasuk, inNoUrut, wmDate);
         fileBase64 = await readFileAsBase64(fileToUpload);
-        fileName = fileToUpload.name;
         fileMime = fileToUpload.type || "application/pdf";
+        fileName = formatStandardDriveFileName({
+          no: inNoUrut || noAgenda,
+          perihal: perihal,
+          origFileName: fileToUpload.name,
+          mimeType: fileMime
+        });
       } catch (err) {
         console.warn("Gagal membaca file surat masuk:", err);
       }
@@ -6687,7 +6697,6 @@ async function handleExecuteUploadRowDrive(e) {
     }
 
     const fileBase64 = await readFileAsBase64(fileToUpload);
-    const fileName = fileToUpload.name;
     const fileMime = fileToUpload.type || "application/pdf";
 
     if (!state.appsScriptUrl) {
@@ -6701,6 +6710,13 @@ async function handleExecuteUploadRowDrive(e) {
     const targetItem = isMasuk
       ? state.suratMasuk.find(m => m.id === targetId || (targetUrut && m.noUrut && String(m.noUrut).trim() === String(targetUrut).trim()) || (targetAgenda && targetAgenda !== "-" && m.noAgenda && m.noAgenda === targetAgenda))
       : state.suratKeluar.find(s => s.id === targetId || s.noAgenda === targetAgenda);
+
+    const fileName = formatStandardDriveFileName({
+      no: isMasuk ? (targetUrut || targetItem?.noUrut || targetAgenda) : (targetAgenda || targetItem?.noAgenda),
+      perihal: targetItem?.perihal || "",
+      origFileName: fileToUpload.name,
+      mimeType: fileMime
+    });
 
     const payload = {
       action: isMasuk ? "upload_lampiran_masuk" : "upload_lampiran_keluar",
@@ -7744,10 +7760,16 @@ async function executeBatchUploadKeluar() {
 
       if (entry.isExisting) {
         // Upload lampiran ke surat keluar existing
+        const formattedKeluarFileName = formatStandardDriveFileName({
+          no: entry.noAgenda,
+          perihal: entry.perihal || entry.existingItem?.perihal || "",
+          origFileName: entry.file.name,
+          mimeType: entry.file.type || "application/pdf"
+        });
         const payload = {
           action: "upload_lampiran_keluar",
           no_agenda: String(entry.noAgenda).trim(),
-          fileName: entry.file.name,
+          fileName: formattedKeluarFileName,
           fileBase64: fileBase64,
           fileMime: entry.file.type || "application/pdf",
           old_drive_url: entry.existingItem?.driveUrl || ""
@@ -7783,6 +7805,13 @@ async function executeBatchUploadKeluar() {
         const finalKode = entry.kodeKlasifikasi || "421.3";
         const fullNumber = `${finalKode}/${finalAgenda}/SMA YWKA TU/ ${romanMonth} /${tahun}`;
 
+        const perihalBatchKeluar = entry.perihal || entry.file.name.replace(/\.[^/.]+$/, "");
+        const formattedNewKeluarFileName = formatStandardDriveFileName({
+          no: finalAgenda,
+          perihal: perihalBatchKeluar,
+          origFileName: entry.file.name,
+          mimeType: entry.file.type || "application/pdf"
+        });
         const payload = {
           action: "create_surat_keluar",
           no_agenda: finalAgenda,
@@ -7792,13 +7821,13 @@ async function executeBatchUploadKeluar() {
           bulan_romawi: romanMonth,
           tahun: tahun,
           tanggal_surat: formattedTanggal,
-          perihal: entry.perihal || entry.file.name.replace(/\.[^/.]+$/, ""),
+          perihal: perihalBatchKeluar,
           dari: "Syarif Hasanudin, S.Pd., Gr., M.M.",
           kepada: entry.kepada || "-",
           petugas: entry.petugas || (state.currentUser?.name || "Admin TU"),
           keterangan: "",
           fileBase64: fileBase64,
-          fileName: entry.file.name,
+          fileName: formattedNewKeluarFileName,
           fileMime: entry.file.type || "application/pdf"
         };
 
@@ -8686,11 +8715,17 @@ async function executeBatchUploadMasuk() {
 
       if (entry.isExisting) {
         // Upload lampiran ke surat masuk existing
+        const formattedMasukFileName = formatStandardDriveFileName({
+          no: entry.noUrut || entry.noAgenda,
+          perihal: entry.perihal || entry.existingItem?.perihal || "",
+          origFileName: entry.file.name,
+          mimeType: entry.file.type || "application/pdf"
+        });
         const payload = {
           action: "upload_lampiran_masuk",
           no_agenda: entry.noAgenda,
           no_urut: entry.noUrut,
-          fileName: entry.file.name,
+          fileName: formattedMasukFileName,
           fileBase64: fileBase64,
           fileMime: entry.file.type || "application/pdf"
         };
@@ -8715,6 +8750,12 @@ async function executeBatchUploadMasuk() {
         const formattedTglTerima = formatDateIndo(entry.tglTerima);
         const finalNoAgenda = (entry.noAgenda && entry.noAgenda.trim()) ? entry.noAgenda.trim() : "-";
 
+        const formattedNewMasukFileName = formatStandardDriveFileName({
+          no: entry.noUrut || finalNoAgenda,
+          perihal: entry.perihal || "",
+          origFileName: entry.file.name,
+          mimeType: entry.file.type || "application/pdf"
+        });
         const payload = {
           action: "create_surat_masuk",
           no_urut: entry.noUrut,
@@ -8726,9 +8767,9 @@ async function executeBatchUploadMasuk() {
           kepada: "SMA YWKA",
           kode_klasifikasi: entry.kodeKlasifikasi || "",
           keterangan: entry.disposisi || "",
-          lampiran: `Tersimpan di Drive (${entry.file.name})`,
+          lampiran: `Tersimpan di Drive (${formattedNewMasukFileName})`,
           fileBase64: fileBase64,
-          fileName: entry.file.name,
+          fileName: formattedNewMasukFileName,
           fileMime: entry.file.type || "application/pdf"
         };
 
@@ -9807,18 +9848,23 @@ async function handleExecuteEditSuratKeluar(e) {
   let fileBase64 = "";
   let fileName = "";
   let fileMime = "";
+  const existingKeluar = state.suratKeluar[itemIndex];
   if (fileInput && fileInput.files && fileInput.files[0]) {
     try {
       const file = fileInput.files[0];
       fileBase64 = await readFileAsBase64(file);
-      fileName = file.name;
       fileMime = file.type || "application/pdf";
+      fileName = formatStandardDriveFileName({
+        no: noAgenda,
+        perihal: txtPerihal?.value.trim() || existingKeluar?.perihal || "",
+        origFileName: file.name,
+        mimeType: fileMime
+      });
     } catch (err) {
       console.warn("Gagal membaca file upload baru:", err);
     }
   }
 
-  const existingKeluar = state.suratKeluar[itemIndex];
   const payload = {
     action: "edit_surat_keluar",
     row_index: "", // Dikosongkan agar backend mencari Kolom D (No. Agenda) dan Perihal secara presisi di Spreadsheet
@@ -10045,8 +10091,13 @@ async function handleExecuteEditSuratMasuk(e) {
       const wmTgl = formattedTglTerima || dtTglDiterima?.value || formattedTglSurat || dtTglSurat?.value || "-";
       const fileToUpload = await addWatermarkToPdfFile(file, wmNo, wmTgl);
       fileBase64 = await readFileAsBase64(fileToUpload);
-      fileName = fileToUpload.name;
       fileMime = fileToUpload.type || "application/pdf";
+      fileName = formatStandardDriveFileName({
+        no: noUrut || oldNoUrut || noAgenda,
+        perihal: txtPerihal?.value.trim() || existingItem?.perihal || "",
+        origFileName: fileToUpload.name,
+        mimeType: fileMime
+      });
     } catch (err) {
       console.warn("Gagal membaca file upload baru surat masuk:", err);
     }
@@ -10750,6 +10801,42 @@ function resolveArchiveExtension(origName, mimeType) {
   if (mime.includes("wordprocessingml") || mime.includes("msword")) return mime.includes("wordprocessingml") ? ".docx" : ".doc";
   if (mime.includes("spreadsheetml") || mime.includes("excel")) return ".xlsx";
   return ".pdf";
+}
+
+/**
+ * Format penamaan file standar saat upload ke Google Drive (Surat Masuk & Keluar)
+ * Format: "No. {no} - {perihal}.{ext}"
+ */
+function formatStandardDriveFileName({ no = "", perihal = "", origFileName = "", mimeType = "" }) {
+  const cleanNo = String(no || "")
+    .replace(/^no\.?\s*/i, "")
+    .replace(/[\\/:*?"<>|\r\n]+/g, "-")
+    .trim();
+
+  const rawPerihal = String(perihal || "")
+    .replace(/[\\/:*?"<>|\r\n]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const ext = resolveArchiveExtension(origFileName, mimeType);
+  const shortPerihal = rawPerihal.substring(0, 120).trim();
+
+  if (cleanNo && shortPerihal) {
+    return `No. ${cleanNo} - ${shortPerihal}${ext}`;
+  }
+  if (cleanNo) {
+    const baseOrig = String(origFileName || "Berkas_Surat")
+      .replace(/\.[^/.]+$/, "")
+      .replace(/[\\/:*?"<>|\r\n]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .substring(0, 100);
+    return `No. ${cleanNo} - ${baseOrig}${ext}`;
+  }
+  if (shortPerihal) {
+    return `${shortPerihal}${ext}`;
+  }
+  return origFileName || `Berkas_Surat${ext}`;
 }
 
 /**
