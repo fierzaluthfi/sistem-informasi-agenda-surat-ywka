@@ -8,7 +8,7 @@
 // Pembersihan Cache Versi Baru Otomatis (Mencegah Stale Corrupted LocalStorage)
 (function () {
   try {
-    const CURRENT_VERSION = "3.30";
+    const CURRENT_VERSION = "3.31";
     const savedVersion = localStorage.getItem("sias_app_version");
     if (savedVersion !== CURRENT_VERSION) {
       localStorage.removeItem("cache_surat_masuk_2026");
@@ -3147,7 +3147,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName) 
 
   if (codeArea) {
     codeArea.value = scriptCode;
-    // Muat langsung dari google-apps-script.js tanpa cache agar selalu sinkron dengan versi terbaru v3.11
+    // Muat langsung dari google-apps-script.js tanpa cache agar selalu sinkron dengan versi terbaru v3.12
     fetch("google-apps-script.js?t=" + Date.now(), { cache: "no-store" })
       .then(res => res.text())
       .then(latestCode => {
@@ -3162,7 +3162,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName) 
   if (btnCopyScript) {
     btnCopyScript.addEventListener("click", async () => {
       let codeToCopy = (codeArea && codeArea.value) ? codeArea.value : scriptCode;
-      if (!codeToCopy.includes("VERSI 3.11")) {
+      if (!codeToCopy.includes("VERSI 3.12")) {
         try {
           const freshRes = await fetch("google-apps-script.js?t=" + Date.now(), { cache: "no-store" });
           const freshCode = await freshRes.text();
@@ -3173,7 +3173,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName) 
         } catch (e) { }
       }
       if (!codeToCopy.includes("VERSI 3.")) {
-        showToast("⚠️ Gagal memuat kode v3.11 terbaru (mode offline/file lokal). Silakan salin langsung dari file google-apps-script.js di folder proyek!", "warning");
+        showToast("⚠️ Gagal memuat kode v3.12 terbaru (mode offline/file lokal). Silakan salin langsung dari file google-apps-script.js di folder proyek!", "warning");
         return;
       }
       try {
@@ -3184,7 +3184,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName) 
           document.execCommand("copy");
         }
       }
-      showToast("✅ Kode Google Apps Script v3.11 berhasil disalin! Jangan lupa Deploy > Kelola deployment > Versi baru.", "success");
+      showToast("✅ Kode Google Apps Script v3.12 berhasil disalin! Jangan lupa Deploy > Kelola deployment > Versi baru.", "success");
     });
   }
 }
@@ -11133,8 +11133,9 @@ async function executeBatchDownloadZip() {
     return;
   }
 
+  const scriptUrl = (typeof getCleanAppsScriptUrl === "function" ? getCleanAppsScriptUrl() : (state.appsScriptUrl || DEFAULT_APPS_SCRIPT_URL || "")).trim();
   const needsAppsScript = readyEntries.some(e => e.fileId && !e.hasLocal);
-  if (needsAppsScript && !state.appsScriptUrl) {
+  if (needsAppsScript && !scriptUrl) {
     const fallbackBox = document.getElementById("batchDownloadFallbackBox");
     if (fallbackBox) fallbackBox.style.display = "block";
     showToast("URL Web App Apps Script belum terpasang. Gunakan unduh alternatif atau atur di Koneksi Spreadsheet.", "warning");
@@ -11193,15 +11194,16 @@ async function executeBatchDownloadZip() {
         entry.status = "done";
         successCount++;
       } else if (entry.fileId) {
-        const res = await fetch(state.appsScriptUrl, {
-          method: "POST",
-          headers: { "Content-Type": "text/plain" },
-          body: JSON.stringify({
-            action: "get_drive_file_base64",
-            file_id: entry.fileId
-          })
-        });
-        const json = await res.json();
+        const sep = scriptUrl.includes("?") ? "&" : "?";
+        const fetchUrl = `${scriptUrl}${sep}action=get_drive_file_base64&file_id=${encodeURIComponent(entry.fileId)}&t=${Date.now()}`;
+        const res = await fetch(fetchUrl, { cache: "no-store", redirect: "follow" });
+        const rawText = await res.text();
+        let json = null;
+        try {
+          json = JSON.parse(rawText);
+        } catch (parseErr) {
+          throw new Error("Respons server bukan JSON (pastikan akses Web App 'Anyone')");
+        }
 
         if (json && json.status === "success" && json.base64) {
           const bytes = base64ToUint8Array(json.base64);
@@ -11220,18 +11222,20 @@ async function executeBatchDownloadZip() {
           entry.status = "too_large";
           failCount++;
         } else {
-          const errMsg = (json && json.message) ? String(json.message) : "";
+          const errMsg = (json && json.message) ? String(json.message) : "Gagal mengambil berkas Drive";
           if (errMsg.toLowerCase().includes("aksi tidak dikenal")) {
             outdatedScriptDetected = true;
             entry.status = "ready";
             break;
           }
+          entry.errorMsg = errMsg;
           entry.status = "error";
           failCount++;
         }
       }
     } catch (err) {
       console.warn("Gagal mengunduh berkas Drive:", entry.fileId, err);
+      entry.errorMsg = err && err.message ? err.message : String(err);
       entry.status = "error";
       failCount++;
     }
@@ -11284,7 +11288,13 @@ async function executeBatchDownloadZip() {
     );
   } else if (!batchDownloadContext.cancelled) {
     if (progressWrap) progressWrap.style.display = "none";
-    showToast("❌ Tidak ada berkas yang berhasil diunduh ke dalam ZIP.", "error");
+    const firstErr = readyEntries.find(e => e.errorMsg)?.errorMsg || "";
+    showToast(
+      firstErr
+        ? `❌ Gagal mengunduh berkas ke ZIP: ${firstErr}`
+        : "❌ Tidak ada berkas yang berhasil diunduh ke dalam ZIP.",
+      "error"
+    );
   }
 
   batchDownloadContext.isRunning = false;

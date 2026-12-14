@@ -1,7 +1,7 @@
 /**
  * ===================================================================
  * GOOGLE APPS SCRIPT - SISTEM AGENDA SURAT SMA YWKA BANDUNG
- * VERSI 3.11 (PENAMAAN FILE STANDAR NO. {NO} - {PERIHAL}, UNDUH BATCH ZIP DRIVE, PENEMPATAN PRESISI 691+)
+ * VERSI 3.12 (PERBAIKAN PAYLOAD POST UNDUH BATCH ZIP, PENAMAAN FILE STANDAR NO. {NO} - {PERIHAL})
  * ===================================================================
  * 
  * PANDUAN CEPAT PERBAIKAN:
@@ -1049,8 +1049,8 @@ function doGet(e) {
       } catch (e) { }
       return createJsonResponse({
         status: "success",
-        version: "3.11",
-        message: "Koneksi Google Apps Script SMA YWKA v3.11 Aktif & Siap!",
+        version: "3.12",
+        message: "Koneksi Google Apps Script SMA YWKA v3.12 Aktif & Siap!",
         timestamp: new Date().toISOString(),
         spreadsheetName: ss.getName()
       });
@@ -1211,7 +1211,7 @@ function doPost(e) {
     }
 
     if (action === "get_drive_file_base64") {
-      const fileIdOrUrl = (e.parameter && (e.parameter.file_id || e.parameter.drive_url)) || "";
+      const fileIdOrUrl = payload.file_id || payload.drive_url || (e && e.parameter && (e.parameter.file_id || e.parameter.drive_url)) || "";
       return createJsonResponse(getDriveFileBase64Payload(fileIdOrUrl));
     }
 
@@ -1443,7 +1443,7 @@ function doPost(e) {
 
       return createJsonResponse({
         status: "success",
-        version: "3.11",
+        version: "3.12",
         message: "Surat Keluar agenda " + noAgendaStr + " berhasil disimpan ke baris " + targetRowIndex + " di Spreadsheet & Drive!",
         no_agenda: noAgendaStr,
         is_checked: isChecked,
@@ -2563,14 +2563,6 @@ function doPost(e) {
         message: "Deduplikasi selesai! Berhasil membersihkan " + removedCount + " baris ganda di Spreadsheet.",
         removed_count: removedCount
       });
-    }
-
-    // ==========================================
-    // 7. UNDUH BERKAS GOOGLE DRIVE SEBAGAI BASE64 (UNTUK BATCH DOWNLOAD ZIP)
-    // ==========================================
-    if (action === "get_drive_file_base64") {
-      const fileIdOrUrl = payload.file_id || payload.drive_url || "";
-      return createJsonResponse(getDriveFileBase64Payload(fileIdOrUrl));
     }
 
     return createJsonResponse({ status: "error", message: "Aksi tidak dikenali: " + action });
