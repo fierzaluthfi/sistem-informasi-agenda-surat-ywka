@@ -1,7 +1,7 @@
 /**
  * ===================================================================
  * GOOGLE APPS SCRIPT - SISTEM AGENDA SURAT SMA YWKA BANDUNG
- * VERSI 3.10 (DUKUNGAN UNDUH BATCH ARSIP DRIVE VIA ZIP, PENEMPATAN PRESISI 691+, & RELOKASI OTOMATIS)
+ * VERSI 3.11 (PENAMAAN FILE STANDAR NO. {NO} - {PERIHAL}, UNDUH BATCH ZIP DRIVE, PENEMPATAN PRESISI 691+)
  * ===================================================================
  * 
  * PANDUAN CEPAT PERBAIKAN:
@@ -1049,8 +1049,8 @@ function doGet(e) {
       } catch (e) { }
       return createJsonResponse({
         status: "success",
-        version: "3.10",
-        message: "Koneksi Google Apps Script SMA YWKA v3.10 Aktif & Siap!",
+        version: "3.11",
+        message: "Koneksi Google Apps Script SMA YWKA v3.11 Aktif & Siap!",
         timestamp: new Date().toISOString(),
         spreadsheetName: ss.getName()
       });
@@ -1232,13 +1232,15 @@ function doPost(e) {
       }
 
       const noAgendaStr = String(payload.no_agenda || payload.nomor_urut || "").trim();
+      const rawPerihalKeluar = payload.perihal || "";
 
       // 1.A. Proses Upload File ke Google Drive jika ada berkas terlampir (Anti-Duplikasi Aktif)
       let driveFileUrl = "";
       if (payload.fileBase64 && payload.fileName) {
+        const stdKeluarName = formatStandardDriveFileNameGas(noAgendaStr, rawPerihalKeluar, payload.fileName, payload.fileMime);
         driveFileUrl = uploadFileToGoogleDrive(
           payload.fileBase64,
-          payload.fileName,
+          stdKeluarName,
           payload.fileMime || "application/pdf",
           "Surat Keluar 2026",
           payload.old_drive_url || "",
@@ -1441,7 +1443,7 @@ function doPost(e) {
 
       return createJsonResponse({
         status: "success",
-        version: "3.10",
+        version: "3.11",
         message: "Surat Keluar agenda " + noAgendaStr + " berhasil disimpan ke baris " + targetRowIndex + " di Spreadsheet & Drive!",
         no_agenda: noAgendaStr,
         is_checked: isChecked,
@@ -1547,9 +1549,15 @@ function doPost(e) {
         }
 
         // TAHAP 2 & 3: Hapus duplikat di Drive lalu unggah berkas baru
+        const stdEditKeluarName = formatStandardDriveFileNameGas(
+          newAgendaStr || oldAgendaStr,
+          payload.perihal || (targetRowIndex > 0 ? String(sheet.getRange(targetRowIndex, 9).getValue() || "") : ""),
+          payload.fileName,
+          payload.fileMime
+        );
         driveFileUrl = uploadFileToGoogleDrive(
           payload.fileBase64,
-          payload.fileName,
+          stdEditKeluarName,
           payload.fileMime || "application/pdf",
           "Surat Keluar 2026",
           oldDriveUrl,
@@ -1844,9 +1852,11 @@ function doPost(e) {
       // ===================================================================
       // TAHAP 2 & 3: HAPUS DUPLIKAT DI DRIVE LALU UNGGAH BERKAS BARU
       // ===================================================================
+      const rowPerihalKeluar = foundRow > 0 ? String(sheet.getRange(foundRow, 9).getValue() || "").trim() : (payload.perihal || "");
+      const stdLampKeluarName = formatStandardDriveFileNameGas(noAgendaStr, rowPerihalKeluar, payload.fileName, payload.fileMime);
       const driveUrl = uploadFileToGoogleDrive(
         payload.fileBase64,
-        payload.fileName,
+        stdLampKeluarName,
         payload.fileMime || "application/pdf",
         "Surat Keluar 2026",
         oldDriveUrl,
@@ -1944,9 +1954,10 @@ function doPost(e) {
 
       let driveFileUrl = "";
       if (payload.fileBase64 && payload.fileName) {
+        const stdMasukName = formatStandardDriveFileNameGas(noUrutStr || noAgendaStr, payload.perihal || "", payload.fileName, payload.fileMime);
         driveFileUrl = uploadFileToGoogleDrive(
           payload.fileBase64,
-          payload.fileName,
+          stdMasukName,
           payload.fileMime || "application/pdf",
           "Surat Masuk 2026",
           payload.old_drive_url || "",
@@ -2187,9 +2198,11 @@ function doPost(e) {
         }
 
         // TAHAP 2 & 3: Hapus duplikat di Drive lalu unggah berkas baru
+        const rowPerihalEditMasuk = payload.perihal || (foundRow > 0 ? String(sheet.getRange(foundRow, 5).getValue() || "").trim() : "");
+        const stdEditMasukName = formatStandardDriveFileNameGas(newNoUrutStr || oldNoUrutStr || newAgendaStr || oldAgendaStr, rowPerihalEditMasuk, payload.fileName, payload.fileMime);
         driveFileUrl = uploadFileToGoogleDrive(
           payload.fileBase64,
-          payload.fileName,
+          stdEditMasukName,
           payload.fileMime || "application/pdf",
           "Surat Masuk 2026",
           oldDriveUrl,
@@ -2314,9 +2327,11 @@ function doPost(e) {
       // ===================================================================
       // TAHAP 2 & 3: HAPUS DUPLIKAT DI DRIVE LALU UNGGAH BERKAS BARU
       // ===================================================================
+      const rowPerihalLampMasuk = foundRow > 0 ? String(sheet.getRange(foundRow, 5).getValue() || "").trim() : (payload.perihal || "");
+      const stdLampMasukName = formatStandardDriveFileNameGas(noUrutStr || noAgendaStr, rowPerihalLampMasuk, payload.fileName, payload.fileMime);
       const driveUrl = uploadFileToGoogleDrive(
         payload.fileBase64,
-        payload.fileName,
+        stdLampMasukName,
         payload.fileMime || "application/pdf",
         "Surat Masuk 2026",
         oldDriveUrl,
@@ -2710,6 +2725,54 @@ function extractDriveFileId(url) {
   if (m3 && m3[1]) return m3[1];
 
   return "";
+}
+
+/**
+ * Helper: Standarisasi nama file Google Drive format "No. {no} - {perihal}.{ext}"
+ */
+function formatStandardDriveFileNameGas(no, perihal, origFileName, mimeType) {
+  const cleanNo = String(no || "")
+    .replace(/^no\.?\s*/i, "")
+    .replace(/[\\/:*?"<>|\r\n]+/g, "-")
+    .trim();
+
+  const rawPerihal = String(perihal || "")
+    .replace(/[\\/:*?"<>|\r\n]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  let ext = "";
+  const origStr = String(origFileName || "").trim();
+  const extMatch = origStr.match(/\.([a-zA-Z0-9]{1,8})$/);
+  if (extMatch && extMatch[1]) {
+    ext = "." + extMatch[1].toLowerCase();
+  } else {
+    const mime = String(mimeType || "").toLowerCase();
+    if (mime.indexOf("pdf") !== -1) ext = ".pdf";
+    else if (mime.indexOf("jpeg") !== -1 || mime.indexOf("jpg") !== -1) ext = ".jpg";
+    else if (mime.indexOf("png") !== -1) ext = ".png";
+    else if (mime.indexOf("wordprocessingml") !== -1) ext = ".docx";
+    else if (mime.indexOf("msword") !== -1) ext = ".doc";
+    else ext = ".pdf";
+  }
+
+  const shortPerihal = rawPerihal.substring(0, 120).trim();
+  if (cleanNo && shortPerihal) {
+    return "No. " + cleanNo + " - " + shortPerihal + ext;
+  }
+  if (cleanNo) {
+    const baseOrig = origStr
+      .replace(/\.[^/.]+$/, "")
+      .replace(/[\\/:*?"<>|\r\n]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .substring(0, 100);
+    return "No. " + cleanNo + " - " + (baseOrig || "Berkas_Surat") + ext;
+  }
+  if (shortPerihal) {
+    return shortPerihal + ext;
+  }
+  return origStr || ("Berkas_Surat" + ext);
 }
 
 /**

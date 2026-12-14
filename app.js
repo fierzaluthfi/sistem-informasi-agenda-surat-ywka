@@ -3147,7 +3147,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName) 
 
   if (codeArea) {
     codeArea.value = scriptCode;
-    // Muat langsung dari google-apps-script.js tanpa cache agar selalu sinkron dengan versi terbaru v3.10
+    // Muat langsung dari google-apps-script.js tanpa cache agar selalu sinkron dengan versi terbaru v3.11
     fetch("google-apps-script.js?t=" + Date.now(), { cache: "no-store" })
       .then(res => res.text())
       .then(latestCode => {
@@ -3162,7 +3162,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName) 
   if (btnCopyScript) {
     btnCopyScript.addEventListener("click", async () => {
       let codeToCopy = (codeArea && codeArea.value) ? codeArea.value : scriptCode;
-      if (!codeToCopy.includes("VERSI 3.10")) {
+      if (!codeToCopy.includes("VERSI 3.11")) {
         try {
           const freshRes = await fetch("google-apps-script.js?t=" + Date.now(), { cache: "no-store" });
           const freshCode = await freshRes.text();
@@ -3173,7 +3173,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName) 
         } catch (e) { }
       }
       if (!codeToCopy.includes("VERSI 3.")) {
-        showToast("⚠️ Gagal memuat kode v3.10 terbaru (mode offline/file lokal). Silakan salin langsung dari file google-apps-script.js di folder proyek!", "warning");
+        showToast("⚠️ Gagal memuat kode v3.11 terbaru (mode offline/file lokal). Silakan salin langsung dari file google-apps-script.js di folder proyek!", "warning");
         return;
       }
       try {
@@ -3184,7 +3184,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName) 
           document.execCommand("copy");
         }
       }
-      showToast("✅ Kode Google Apps Script v3.10 berhasil disalin! Jangan lupa Deploy > Kelola deployment > Versi baru.", "success");
+      showToast("✅ Kode Google Apps Script v3.11 berhasil disalin! Jangan lupa Deploy > Kelola deployment > Versi baru.", "success");
     });
   }
 }
