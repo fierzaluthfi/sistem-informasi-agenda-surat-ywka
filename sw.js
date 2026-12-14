@@ -1,5 +1,5 @@
 // Service Worker untuk Sistem Informasi Agenda Surat (SIAS) SMAS YWKA Bandung
-const CACHE_NAME = "sias-ywka-v3.28";
+const CACHE_NAME = "sias-ywka-v3.29";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
@@ -40,7 +40,7 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-// 3. Fetch Event: Network First agar update kode & skrip Apps Script v3.9 langsung terbaca (cache hanya fallback offline)
+// 3. Fetch Event: Network First agar update kode & skrip Apps Script v3.10 langsung terbaca (cache hanya fallback offline)
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);

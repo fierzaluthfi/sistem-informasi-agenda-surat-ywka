@@ -24,7 +24,7 @@
   <!-- Font Awesome Icons -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   
-  <link rel="stylesheet" href="style.css?v=3.28">
+  <link rel="stylesheet" href="style.css?v=3.29">
 </head>
 <body>
   <!-- ================= PORTAL LOGIN RESMI SMAS YWKA ================= -->
@@ -404,6 +404,12 @@
                 </button>
               </div>
               <div class="batch-bar-right">
+                <button type="button" class="btn btn-wa-batch btn-sm" id="btnOpenBatchWaKeluar" title="Buat & bagikan update laporan batch surat keluar terpilih ke WhatsApp">
+                  <i class="fa-brands fa-whatsapp"></i> Laporan WA (<span id="batchWaKeluarBtnCount">0</span>)
+                </button>
+                <button type="button" class="btn btn-indigo btn-sm" id="btnOpenBatchDownloadKeluar" title="Unduh semua berkas Google Drive surat keluar terpilih dalam 1 file ZIP rapi">
+                  <i class="fa-solid fa-file-zipper"></i> Download ZIP (<span id="batchDownloadKeluarBtnCount">0</span>)
+                </button>
                 <button type="button" class="btn btn-emerald btn-sm" id="btnOpenBatchPrintKeluarModal" title="Cetak batch lembar agenda / berkas surat keluar yang dipilih">
                   <i class="fa-solid fa-print"></i> Cetak Batch (<span id="batchPrintKeluarBtnCount">0</span>)
                 </button>
@@ -590,6 +596,12 @@
                 </button>
               </div>
               <div class="batch-bar-right">
+                <button type="button" class="btn btn-wa-batch btn-sm" id="btnOpenBatchWaMasuk" title="Buat & bagikan update laporan batch surat masuk terpilih ke WhatsApp">
+                  <i class="fa-brands fa-whatsapp"></i> Laporan WA (<span id="batchWaMasukBtnCount">0</span>)
+                </button>
+                <button type="button" class="btn btn-indigo btn-sm" id="btnOpenBatchDownloadMasuk" title="Unduh semua berkas Google Drive surat masuk terpilih dalam 1 file ZIP rapi">
+                  <i class="fa-solid fa-file-zipper"></i> Download ZIP (<span id="batchDownloadMasukBtnCount">0</span>)
+                </button>
                 <button type="button" class="btn btn-primary btn-sm" id="btnOpenBatchUploadMasukModal" title="Upload berkas Drive untuk surat masuk yang dipilih">
                   <i class="fa-solid fa-cloud-arrow-up"></i> Upload Batch Berkas (<span id="batchMasukBtnCount">0</span>)
                 </button>
@@ -1086,7 +1098,7 @@
 
               <div class="script-instruction-box">
                 <div class="script-header">
-                  <span><i class="fa-solid fa-code"></i> Kode Google Apps Script v3.9 (Penempatan Presisi Slot Surat Keluar 691+, Relokasi Baris &amp; Deteksi Versi)</span>
+                  <span><i class="fa-solid fa-code"></i> Kode Google Apps Script v3.10 (Download Batch ZIP Drive, Penempatan Presisi 691+, &amp; Relokasi Baris)</span>
                   <button class="btn btn-outline btn-sm" id="btnCopyScriptCode">
                     <i class="fa-solid fa-copy"></i> Salin Skrip
                   </button>
@@ -1097,7 +1109,7 @@
 
             <!-- Right: Step-by-step tutorial -->
             <div class="panel-card tutorial-card">
-              <h3 class="side-card-title"><i class="fa-solid fa-list-ol text-blue"></i> Cara Update &amp; Aktifkan Auto-Save v3.9:</h3>
+              <h3 class="side-card-title"><i class="fa-solid fa-list-ol text-blue"></i> Cara Update &amp; Aktifkan Auto-Save v3.10:</h3>
               <ol class="step-guide-list">
                 <li>
                   <div class="step-num">1</div>
@@ -1109,7 +1121,7 @@
                 <li>
                   <div class="step-num">2</div>
                   <div>
-                    <strong>Ganti Skrip dengan Kode v3.9</strong>
+                    <strong>Ganti Skrip dengan Kode v3.10</strong>
                     <p>Hapus seluruh kode lama di editor Apps Script, klik tombol <em>"Salin Skrip"</em> di sebelah kiri, lalu tempel (Paste) dan klik ikon <strong>Simpan (Save)</strong>.</p>
                   </div>
                 </li>
@@ -2750,34 +2762,69 @@
   <div class="modal-backdrop" id="modalWaReport">
     <div class="modal-dialog modal-md">
       <div class="modal-header" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #ffffff;">
-        <h3 class="modal-title" style="color: #ffffff; display: flex; align-items: center; gap: 8px;">
+        <h3 class="modal-title" id="waModalHeaderTitle" style="color: #ffffff; display: flex; align-items: center; gap: 8px;">
           <i class="fa-brands fa-whatsapp" style="font-size: 22px;"></i> Laporan Bukti Kerja WhatsApp
         </h3>
         <button class="modal-close-btn" id="btnCloseModalWaReport" aria-label="Tutup" style="color: #ffffff;"><i class="fa-solid fa-xmark"></i></button>
       </div>
 
       <div class="modal-body" style="padding: 20px;">
-        <div style="background: #ecfdf5; border: 1.5px solid #a7f3d0; border-radius: 10px; padding: 14px 16px; margin-bottom: 16px;">
+        <div style="background: #ecfdf5; border: 1.5px solid #a7f3d0; border-radius: 10px; padding: 14px 16px; margin-bottom: 14px;">
           <div style="display: flex; align-items: center; gap: 10px;">
             <i class="fa-solid fa-circle-check text-emerald" style="font-size: 24px;"></i>
             <div>
-              <strong style="color: #065f46; font-size: 14px;">Berkas Terunggah & Disinkronkan!</strong>
-              <p style="margin: 2px 0 0; font-size: 12px; color: #047857;">
+              <strong id="waModalBannerTitle" style="color: #065f46; font-size: 14px;">Berkas Terunggah & Disinkronkan!</strong>
+              <p id="waModalBannerDesc" style="margin: 2px 0 0; font-size: 12px; color: #047857;">
                 Kirimkan bukti pengerjaan ini langsung ke nomor WhatsApp Anda atau bagikan ke Grup Administrasi TAS YWKA.
               </p>
             </div>
           </div>
         </div>
 
+        <!-- Opsi Khusus Mode Batch Laporan WA -->
+        <div id="waBatchControls" style="display: none; background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; padding: 12px 14px; margin-bottom: 14px;">
+          <div class="form-group" style="margin-bottom: 10px;">
+            <label for="waBatchStatusSelect" class="form-label font-bold" style="font-size: 12.5px; margin-bottom: 4px;">
+              <i class="fa-solid fa-tag text-emerald"></i> Status / Keterangan Update Laporan:
+            </label>
+            <select id="waBatchStatusSelect" class="form-control" style="font-size: 12.5px; padding: 6px 10px; height: 34px;">
+              <option value="Update Laporan & Rekapitulasi Berkas Surat">Update Laporan & Rekapitulasi Berkas Surat</option>
+              <option value="Berkas Berhasil Diunggah & Disinkronkan ke Google Drive">Berkas Berhasil Diunggah & Disinkronkan ke Google Drive</option>
+              <option value="Mohon Tindak Lanjut / Disposisi Pimpinan">Mohon Tindak Lanjut / Disposisi Pimpinan</option>
+              <option value="Laporan Harian Agenda Surat Selesai Dikerjakan">Laporan Harian Agenda Surat Selesai Dikerjakan</option>
+              <option value="custom">Tulis Keterangan Sendiri...</option>
+            </select>
+            <input type="text" id="waBatchCustomStatusInput" class="form-control" placeholder="Tulis status/keterangan update laporan..." style="display: none; margin-top: 6px; font-size: 12.5px; padding: 6px 10px; height: 34px;">
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: #334155;">
+            <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+              <input type="checkbox" id="waBatchIncludeLinks" checked> Sertakan Link Drive per Surat
+            </label>
+            <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+              <input type="checkbox" id="waBatchCompactMode"> Mode Ringkas (surat banyak)
+            </label>
+            <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer;">
+              <input type="checkbox" id="waBatchIncludeFolderLink" checked> Link Folder Drive
+            </label>
+          </div>
+        </div>
+
         <!-- Detail Preview Laporan -->
-        <div class="form-group" style="margin-bottom: 14px;">
+        <div class="form-group" style="margin-bottom: 12px;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-            <label class="form-label font-bold" style="margin-bottom: 0;">Pratinjau Format Laporan:</label>
+            <label class="form-label font-bold" style="margin-bottom: 0;">Pratinjau Format Laporan <span id="waPreviewCharCount" style="font-weight: 500; font-size: 11px; color: #64748b;"></span>:</label>
             <button type="button" class="btn btn-outline btn-xs" id="btnCopyWaText" style="padding: 3px 8px; font-size: 11.5px;">
               <i class="fa-solid fa-copy"></i> Salin Teks
             </button>
           </div>
-          <textarea id="waReportPreviewText" class="form-control" rows="8" readonly style="font-family: monospace; font-size: 12px; line-height: 1.45; background: #f8fafc; color: #1e293b; resize: none;"></textarea>
+          <textarea id="waReportPreviewText" class="form-control" rows="9" style="font-family: monospace; font-size: 12px; line-height: 1.45; background: #f8fafc; color: #1e293b; resize: vertical;"></textarea>
+          <small style="display: block; margin-top: 4px; color: #64748b; font-size: 11.5px;">
+            <i class="fa-solid fa-pen"></i> Anda dapat mengedit teks laporan di atas sebelum dikirim ke WhatsApp.
+          </small>
+        </div>
+
+        <div id="waLengthWarning" style="display: none; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 8px; padding: 8px 12px; font-size: 12px; margin-bottom: 12px;">
+          <i class="fa-solid fa-triangle-exclamation"></i> <strong>Pesan cukup panjang:</strong> Jika WhatsApp memotong pesan saat dibuka otomatis, aktifkan <em>Mode Ringkas</em> atau klik <strong>Salin Teks</strong> lalu <em>Paste</em> langsung di chat WA.
         </div>
 
         <!-- Info Penerima Target -->
@@ -2805,6 +2852,107 @@
     </div>
   </div>
 
+  <!-- ================= MODAL: DOWNLOAD BATCH ARSIP DRIVE (.ZIP) ================= -->
+  <div class="modal-backdrop" id="modalBatchDownload">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header" style="background: linear-gradient(135deg, #4f46e5 0%, #3730a3 100%); color: #ffffff;">
+        <h3 class="modal-title" id="batchDownloadModalTitle" style="color: #ffffff; display: flex; align-items: center; gap: 8px;">
+          <i class="fa-solid fa-file-zipper"></i> Download Batch Arsip Google Drive (.ZIP)
+        </h3>
+        <button class="modal-close-btn" id="btnCloseBatchDownloadModal" aria-label="Tutup" style="color: #ffffff;"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+
+      <div class="modal-body" style="padding: 20px;">
+        <div style="background: #eef2ff; border: 1.5px solid #c7d2fe; border-radius: 10px; padding: 13px 16px; margin-bottom: 14px;">
+          <div style="display: flex; align-items: flex-start; gap: 12px;">
+            <i class="fa-solid fa-circle-info" style="color: #4f46e5; font-size: 22px; margin-top: 2px;"></i>
+            <div>
+              <strong style="color: #312e81; font-size: 13.5px;">Unduh Sekali Klik Tanpa Perlu Buka Google Drive!</strong>
+              <p style="margin: 3px 0 0; font-size: 12.2px; color: #4338ca; line-height: 1.45;">
+                Semua berkas arsip yang terpilih otomatis dikumpulkan dan digabungkan ke dalam <strong>1 file ZIP</strong> dengan nama berkas rapi per Nomor Agenda, sehingga langsung tersimpan ke folder <em>Downloads</em> perangkat Anda.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Ringkasan & Nama File ZIP -->
+        <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; justify-content: space-between; margin-bottom: 12px;">
+          <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+            <span class="badge-tab-pill" id="batchDownloadTotalBadge" style="background: #e2e8f0; color: #1e293b;">0 Dipilih</span>
+            <span class="badge-tab-pill has-file" id="batchDownloadReadyBadge">0 Siap Diunduh</span>
+            <span class="badge-tab-pill" id="batchDownloadMissingBadge" style="background: #fef3c7; color: #92400e; display: none;">0 Belum Ada Berkas</span>
+          </div>
+          <div style="flex: 1; min-width: 240px; max-width: 340px;">
+            <label for="batchDownloadZipName" class="form-label font-bold" style="font-size: 12px; margin-bottom: 4px;">Nama File ZIP Hasil Unduhan:</label>
+            <input type="text" id="batchDownloadZipName" class="form-control" style="font-size: 12.5px; padding: 6px 10px; height: 34px;" placeholder="Arsip_Surat_2026.zip">
+          </div>
+        </div>
+
+        <!-- Tabel Daftar Berkas -->
+        <div class="batch-table-scroll" style="max-height: 260px;">
+          <table class="batch-items-table">
+            <thead>
+              <tr>
+                <th style="width: 38px; text-align: center;">No.</th>
+                <th style="width: 110px;">No. Agenda</th>
+                <th>Perihal Surat</th>
+                <th style="width: 210px;">Nama File di ZIP</th>
+                <th style="width: 135px; text-align: center;">Status</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyBatchDownloadItems">
+              <!-- Populated dynamically -->
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Progress Bar (Tampil saat proses unduh berlangsung) -->
+        <div class="batch-download-progress-wrap" id="batchDownloadProgressWrap" style="display: none;">
+          <div style="display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; font-weight: 600; color: #1e293b;">
+            <span id="batchDownloadProgressText">Mempersiapkan unduhan...</span>
+            <span id="batchDownloadProgressPct" style="color: #4f46e5;">0%</span>
+          </div>
+          <div class="batch-download-progress-track">
+            <div class="batch-download-progress-fill" id="batchDownloadProgressFill"></div>
+          </div>
+        </div>
+
+        <!-- Fallback jika Apps Script belum versi v3.10 -->
+        <div id="batchDownloadFallbackBox" style="display: none; background: #fffbeb; border: 1.5px solid #fcd34d; border-radius: 10px; padding: 12px 14px; margin-top: 12px; font-size: 12.5px; color: #78350f;">
+          <div style="display: flex; align-items: flex-start; gap: 10px;">
+            <i class="fa-solid fa-triangle-exclamation" style="color: #d97706; font-size: 18px; margin-top: 2px;"></i>
+            <div>
+              <strong>Google Apps Script Perlu Diperbarui ke v3.10 untuk Fitur ZIP 1-Klik</strong>
+              <p style="margin: 4px 0 8px; line-height: 1.45;">
+                Deployment Google Apps Script Anda saat ini belum mendukung pengambilan berkas untuk ZIP otomatis. Anda bisa:
+              </p>
+              <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                <button type="button" class="btn btn-warning btn-xs" id="btnGoToAppsScriptForZip">
+                  <i class="fa-solid fa-code"></i> Buka Panduan Update Apps Script v3.10
+                </button>
+                <button type="button" class="btn btn-outline btn-xs" id="btnBatchDownloadDirectFallback" style="background: #ffffff; border-color: #d97706; color: #92400e;">
+                  <i class="fa-solid fa-arrow-down"></i> Unduh Langsung Satu-per-Satu (Tanpa ZIP)
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer" style="padding: 12px 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+        <button type="button" class="btn btn-outline btn-sm" id="btnBatchDownloadDirectAlt" title="Unduh berkas satu per satu langsung tanpa membungkus ke ZIP">
+          <i class="fa-solid fa-folder-open"></i> Unduh Satu-per-Satu (Alternatif)
+        </button>
+        <div style="display: flex; gap: 8px;">
+          <button type="button" class="btn btn-secondary" id="btnCloseBatchDownloadFooter">Tutup</button>
+          <button type="button" class="btn btn-indigo" id="btnExecuteBatchDownloadZip">
+            <i class="fa-solid fa-file-zipper"></i> Unduh 1 File ZIP (<span id="batchDownloadExecCount">0</span> Berkas)
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Datalist Petugas Tata Usaha SMAS YWKA Bandung -->
   <datalist id="listPetugasTAS">
     <option value="Fierza Luthfi Avjadistia, S.Tr.Kom.">Admin Tata Usaha / IT</option>
@@ -2825,6 +2973,6 @@
   </script>
   <!-- pdf-lib: Untuk menyisipkan watermark ke berkas PDF Surat Masuk sebelum upload ke Drive -->
   <script src="pdf-lib.min.js"></script>
-  <script src="app.js?v=3.28"></script>
+  <script src="app.js?v=3.29"></script>
 </body>
 </html>

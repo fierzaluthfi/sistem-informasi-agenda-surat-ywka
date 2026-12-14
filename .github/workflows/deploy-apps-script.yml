@@ -1,0 +1,71 @@
+name: Auto-Deploy Google Apps Script
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "google-apps-script.js"
+      - ".github/apps-script/appsscript.json"
+      - ".github/workflows/deploy-apps-script.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy-apps-script:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check Apps Script Secrets
+        id: check_secrets
+        env:
+          APPS_SCRIPT_ID: ${{ secrets.APPS_SCRIPT_ID }}
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          if [ -z "$APPS_SCRIPT_ID" ] || [ -z "$CLASPRC_JSON" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Auto-deploy Apps Script dilewati karena secrets APPS_SCRIPT_ID atau CLASPRC_JSON belum ditambahkan di Settings > Secrets and variables > Actions."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js
+        if: steps.check_secrets.outputs.configured == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Prepare Apps Script Staging Directory
+        if: steps.check_secrets.outputs.configured == 'true'
+        env:
+          APPS_SCRIPT_ID: ${{ secrets.APPS_SCRIPT_ID }}
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+        run: |
+          mkdir -p apps-script-dist
+          cp google-apps-script.js apps-script-dist/Code.js
+          cp .github/apps-script/appsscript.json apps-script-dist/appsscript.json
+
+          printf '%s\n' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+
+          node -e '
+            const fs = require("fs");
+            fs.writeFileSync("apps-script-dist/.clasp.json", JSON.stringify({
+              scriptId: process.env.APPS_SCRIPT_ID.trim(),
+              rootDir: "."
+            }, null, 2));
+          '
+
+      - name: Push & Deploy Web App via clasp
+        if: steps.check_secrets.outputs.configured == 'true'
+        working-directory: apps-script-dist
+        env:
+          APPS_SCRIPT_DEPLOYMENT_ID: ${{ secrets.APPS_SCRIPT_DEPLOYMENT_ID }}
+        run: |
+          npx --yes @google/clasp@2.4.2 push --force
+
+          DEPLOYMENT_ID="${APPS_SCRIPT_DEPLOYMENT_ID:-AKfycbxCUFM2sloMXHsvCqdil17RXugR9WOcRZFiXSHEnjIHCWajRXnVQTPtAWTmvm4BvBazyQ}"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          npx --yes @google/clasp@2.4.2 deploy \
+            --deploymentId "$DEPLOYMENT_ID" \
+            --description "Auto-deploy from GitHub ($SHORT_SHA)"

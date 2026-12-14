@@ -541,6 +541,36 @@ body {
   background-color: #047857;
 }
 
+.btn-wa-batch {
+  background-color: #16a34a;
+  color: #ffffff;
+  border: 1px solid #15803d;
+}
+
+.btn-wa-batch:hover {
+  background-color: #15803d;
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(22, 163, 74, 0.25);
+}
+
+.btn-indigo {
+  background-color: #4f46e5;
+  color: #ffffff;
+  border: 1px solid #4338ca;
+}
+
+.btn-indigo:hover {
+  background-color: #4338ca;
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(79, 70, 229, 0.25);
+}
+
+.btn-indigo:disabled,
+.btn-wa-batch:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .btn-warning {
   background-color: #d97706;
   color: #ffffff;
@@ -3680,6 +3710,32 @@ body * {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+.batch-download-progress-wrap {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-top: 12px;
+}
+
+.batch-download-progress-track {
+  width: 100%;
+  height: 10px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 8px;
+}
+
+.batch-download-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #4f46e5 0%, #10b981 100%);
+  border-radius: 999px;
+  transition: width 0.25s ease;
 }
 /* ================= BATCH PRINT STYLES ================= */
 .batch-print-options {

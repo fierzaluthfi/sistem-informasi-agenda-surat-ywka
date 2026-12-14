@@ -1,7 +1,7 @@
 /**
  * ===================================================================
  * GOOGLE APPS SCRIPT - SISTEM AGENDA SURAT SMA YWKA BANDUNG
- * VERSI 3.9 (PENEMPATAN PRESISI SLOT TEMPLATE SURAT KELUAR 691+, RELOKASI OTOMATIS & DETEKSI VERSI)
+ * VERSI 3.10 (DUKUNGAN UNDUH BATCH ARSIP DRIVE VIA ZIP, PENEMPATAN PRESISI 691+, & RELOKASI OTOMATIS)
  * ===================================================================
  * 
  * PANDUAN CEPAT PERBAIKAN:
@@ -1049,8 +1049,8 @@ function doGet(e) {
       } catch (e) { }
       return createJsonResponse({
         status: "success",
-        version: "3.9",
-        message: "Koneksi Google Apps Script SMA YWKA v3.9 Aktif & Siap!",
+        version: "3.10",
+        message: "Koneksi Google Apps Script SMA YWKA v3.10 Aktif & Siap!",
         timestamp: new Date().toISOString(),
         spreadsheetName: ss.getName()
       });
@@ -1145,6 +1145,11 @@ function doGet(e) {
       });
     }
 
+    if (action === "get_drive_file_base64") {
+      const fileIdOrUrl = (e.parameter && (e.parameter.file_id || e.parameter.drive_url)) || "";
+      return createJsonResponse(getDriveFileBase64Payload(fileIdOrUrl));
+    }
+
     return createJsonResponse({ status: "error", message: "Aksi tidak dikenal: " + action });
   } catch (err) {
     return ContentService.createTextOutput(JSON.stringify({ status: "error", message: err.toString() }))
@@ -1203,6 +1208,11 @@ function doPost(e) {
         status: "success",
         message: msg
       });
+    }
+
+    if (action === "get_drive_file_base64") {
+      const fileIdOrUrl = (e.parameter && (e.parameter.file_id || e.parameter.drive_url)) || "";
+      return createJsonResponse(getDriveFileBase64Payload(fileIdOrUrl));
     }
 
     // ==========================================
@@ -1431,7 +1441,7 @@ function doPost(e) {
 
       return createJsonResponse({
         status: "success",
-        version: "3.9",
+        version: "3.10",
         message: "Surat Keluar agenda " + noAgendaStr + " berhasil disimpan ke baris " + targetRowIndex + " di Spreadsheet & Drive!",
         no_agenda: noAgendaStr,
         is_checked: isChecked,
@@ -2540,6 +2550,14 @@ function doPost(e) {
       });
     }
 
+    // ==========================================
+    // 7. UNDUH BERKAS GOOGLE DRIVE SEBAGAI BASE64 (UNTUK BATCH DOWNLOAD ZIP)
+    // ==========================================
+    if (action === "get_drive_file_base64") {
+      const fileIdOrUrl = payload.file_id || payload.drive_url || "";
+      return createJsonResponse(getDriveFileBase64Payload(fileIdOrUrl));
+    }
+
     return createJsonResponse({ status: "error", message: "Aksi tidak dikenali: " + action });
   } catch (err) {
     return ContentService.createTextOutput(JSON.stringify({ status: "error", message: err.toString() }))
@@ -2603,6 +2621,76 @@ function setupDriveFolders() {
     suratKeluarUrl: folderKeluar.getUrl(),
     suratMasukUrl: folderMasuk.getUrl()
   };
+}
+
+/**
+ * Helper: Ambil konten berkas Google Drive sebagai Base64 (untuk fitur Download Batch ZIP di aplikasi web)
+ */
+function getDriveFileBase64Payload(fileIdOrUrl) {
+  let fileId = "";
+  const raw = String(fileIdOrUrl || "").trim();
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(raw)) {
+    fileId = raw;
+  } else {
+    fileId = extractDriveFileId(raw);
+  }
+
+  if (!fileId) {
+    return { status: "error", message: "ID berkas Google Drive tidak valid atau tidak ditemukan." };
+  }
+
+  try {
+    const file = DriveApp.getFileById(fileId);
+    if (!file || file.isTrashed()) {
+      return { status: "error", message: "Berkas tidak ditemukan atau sudah berada di Sampah Google Drive." };
+    }
+
+    const origMime = file.getMimeType() || "";
+    let finalName = file.getName() || ("berkas_" + fileId);
+    let blob;
+
+    // Jika berkas merupakan dokumen native Google (Docs/Sheets/Slides/Drawing), ekspor ke PDF agar mudah dibuka
+    if (origMime.indexOf("application/vnd.google-apps.") === 0) {
+      blob = file.getAs(MimeType.PDF);
+      if (!/\.pdf$/i.test(finalName)) {
+        finalName = finalName + ".pdf";
+      }
+    } else {
+      blob = file.getBlob();
+    }
+
+    const bytes = blob.getBytes();
+    const sizeBytes = bytes ? bytes.length : 0;
+
+    // Batas aman response ContentService Apps Script (~50 MB setelah base64 ~33% overhead -> batas aman 25 MB biner)
+    if (sizeBytes > 25 * 1024 * 1024) {
+      return {
+        status: "too_large",
+        fileId: fileId,
+        fileName: finalName,
+        mimeType: blob.getContentType() || origMime || "application/octet-stream",
+        sizeBytes: sizeBytes,
+        downloadUrl: "https://drive.google.com/uc?export=download&id=" + fileId,
+        message: "Ukuran berkas melebihi 25 MB untuk pengambilan via skrip."
+      };
+    }
+
+    const base64 = Utilities.base64Encode(bytes);
+    return {
+      status: "success",
+      fileId: fileId,
+      fileName: finalName,
+      mimeType: blob.getContentType() || origMime || "application/octet-stream",
+      sizeBytes: sizeBytes,
+      base64: base64
+    };
+  } catch (err) {
+    return {
+      status: "error",
+      fileId: fileId,
+      message: "Gagal mengambil berkas Drive: " + err.toString()
+    };
+  }
 }
 
 /**

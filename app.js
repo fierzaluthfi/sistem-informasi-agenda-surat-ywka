@@ -8,7 +8,7 @@
 // Pembersihan Cache Versi Baru Otomatis (Mencegah Stale Corrupted LocalStorage)
 (function () {
   try {
-    const CURRENT_VERSION = "3.28";
+    const CURRENT_VERSION = "3.29";
     const savedVersion = localStorage.getItem("sias_app_version");
     if (savedVersion !== CURRENT_VERSION) {
       localStorage.removeItem("cache_surat_masuk_2026");
@@ -1224,6 +1224,7 @@ document.addEventListener("DOMContentLoaded", () => {
   try { initAppsScriptInstructions(); } catch (e) { console.error("Error initAppsScriptInstructions:", e); }
   try { initFileUploadHandlers(); } catch (e) { console.error("Error initFileUploadHandlers:", e); }
   try { initWaModule(); } catch (e) { console.error("Error initWaModule:", e); }
+  try { initBatchDownloadModule(); } catch (e) { console.error("Error initBatchDownloadModule:", e); }
   try { initEventListeners(); } catch (e) { console.error("Error initEventListeners:", e); }
   try { updateDriveLinksInUI(); } catch (e) { console.error("Error updateDriveLinksInUI:", e); }
   try { checkConnectionBanners(); } catch (e) { console.error("Error checkConnectionBanners:", e); }
@@ -3146,7 +3147,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName) 
 
   if (codeArea) {
     codeArea.value = scriptCode;
-    // Muat langsung dari google-apps-script.js tanpa cache agar selalu sinkron dengan versi terbaru v3.9
+    // Muat langsung dari google-apps-script.js tanpa cache agar selalu sinkron dengan versi terbaru v3.10
     fetch("google-apps-script.js?t=" + Date.now(), { cache: "no-store" })
       .then(res => res.text())
       .then(latestCode => {
@@ -3161,7 +3162,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName) 
   if (btnCopyScript) {
     btnCopyScript.addEventListener("click", async () => {
       let codeToCopy = (codeArea && codeArea.value) ? codeArea.value : scriptCode;
-      if (!codeToCopy.includes("VERSI 3.9")) {
+      if (!codeToCopy.includes("VERSI 3.10")) {
         try {
           const freshRes = await fetch("google-apps-script.js?t=" + Date.now(), { cache: "no-store" });
           const freshCode = await freshRes.text();
@@ -3172,7 +3173,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName) 
         } catch (e) { }
       }
       if (!codeToCopy.includes("VERSI 3.")) {
-        showToast("⚠️ Gagal memuat kode v3.9 terbaru (mode offline/file lokal). Silakan salin langsung dari file google-apps-script.js di folder proyek!", "warning");
+        showToast("⚠️ Gagal memuat kode v3.10 terbaru (mode offline/file lokal). Silakan salin langsung dari file google-apps-script.js di folder proyek!", "warning");
         return;
       }
       try {
@@ -3183,7 +3184,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName) 
           document.execCommand("copy");
         }
       }
-      showToast("✅ Kode Google Apps Script v3.9 berhasil disalin! Jangan lupa Deploy > Kelola deployment > Versi baru.", "success");
+      showToast("✅ Kode Google Apps Script v3.10 berhasil disalin! Jangan lupa Deploy > Kelola deployment > Versi baru.", "success");
     });
   }
 }
@@ -6849,6 +6850,12 @@ function updateBatchKeluarBar() {
   const deleteBtnCount = document.getElementById("batchDeleteKeluarBtnCount");
   if (deleteBtnCount) deleteBtnCount.textContent = count;
 
+  const waBtnCount = document.getElementById("batchWaKeluarBtnCount");
+  if (waBtnCount) waBtnCount.textContent = count;
+
+  const downloadBtnCount = document.getElementById("batchDownloadKeluarBtnCount");
+  if (downloadBtnCount) downloadBtnCount.textContent = count;
+
   if (bar) {
     bar.style.display = count > 0 ? "flex" : "none";
   }
@@ -10257,6 +10264,212 @@ function generateWaReportText({ type = "keluar", item = {}, driveUrl = "" }) {
 }
 
 /**
+ * Format tanggal & waktu Indonesia saat ini untuk laporan WA
+ */
+function getWaCurrentTimestampIndo() {
+  const now = new Date();
+  const dayNames = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+  const monthNames = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+  const dayStr = dayNames[now.getDay()];
+  const dateStr = `${now.getDate()} ${monthNames[now.getMonth()]} ${now.getFullYear()}`;
+  const timeStr = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")} WIB`;
+  return `${dayStr}, ${dateStr} ${timeStr}`;
+}
+
+/**
+ * Perbarui indikator jumlah karakter dan peringatan panjang pesan WA
+ */
+function updateWaPreviewStats(text) {
+  const charCountEl = document.getElementById("waPreviewCharCount");
+  const warningEl = document.getElementById("waLengthWarning");
+  const len = (text || "").length;
+  if (charCountEl) {
+    charCountEl.textContent = `(${len.toLocaleString("id-ID")} karakter)`;
+  }
+  if (warningEl) {
+    warningEl.style.display = len > 3800 ? "block" : "none";
+  }
+}
+
+/**
+ * Buat Teks Laporan Batch WhatsApp (Surat Masuk / Surat Keluar)
+ */
+function generateBatchWaReportText({
+  type = "keluar",
+  items = [],
+  statusLabel = "Update Laporan & Rekapitulasi Berkas Surat",
+  includeLinks = true,
+  compactMode = false,
+  includeFolderLink = true
+}) {
+  const isMasuk = (type === "masuk");
+  const jenisUpper = isMasuk ? "SURAT MASUK" : "SURAT KELUAR";
+  const petugas = state.waPetugas || localStorage.getItem("settings_wa_petugas") || DEFAULT_WA_PETUGAS;
+  const waktuStr = getWaCurrentTimestampIndo();
+
+  let withFileCount = 0;
+  items.forEach(it => {
+    if (hasDriveFileAttached(it)) withFileCount++;
+  });
+  const withoutFileCount = items.length - withFileCount;
+
+  let msg = `*📢 UPDATE LAPORAN BATCH ${jenisUpper} (${items.length} SURAT)*\n`;
+  msg += `━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+  msg += `📌 *Keterangan:* ${statusLabel}\n`;
+  msg += `👤 *Petugas Administrasi:* ${petugas}\n`;
+  msg += `🕒 *Waktu Laporan:* ${waktuStr}\n`;
+  msg += `📊 *Ringkasan Arsip:* ${withFileCount} Ada Berkas Drive` + (withoutFileCount > 0 ? `, ${withoutFileCount} Belum Ada` : ` (Lengkap)`) + `\n`;
+  msg += `━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n`;
+
+  items.forEach((item, idx) => {
+    const noUrut = idx + 1;
+    const hasFile = hasDriveFileAttached(item);
+    const fileUrl = hasFile ? getDriveLinkHref(item, type) : "";
+    const noAgenda = isMasuk ? (item.noUrut || item.noAgenda || "-") : (item.noAgenda || item.noUrut || "-");
+    const noSurat = isMasuk ? (item.noAgenda || "-") : (item.nomorLengkap || "-");
+    const tgl = isMasuk
+      ? (item.tglSurat ? formatDateIndo(item.tglSurat) : "-")
+      : (item.tanggal ? formatDateIndo(item.tanggal) : "-");
+    const pihak = isMasuk ? (item.dari || "-") : (item.kepada || "-");
+    const perihal = item.perihal || "-";
+
+    if (compactMode) {
+      const shortPerihal = perihal.length > 60 ? perihal.substring(0, 57) + "..." : perihal;
+      const statusIcon = hasFile ? "✅" : "⏳";
+      msg += `${noUrut}. *No. ${noAgenda}* (${tgl}) — ${shortPerihal} | ${isMasuk ? "Dari" : "Kpd"}: ${pihak} ${statusIcon}\n`;
+      if (includeLinks && fileUrl && fileUrl.includes("http") && !fileUrl.includes("/folders/")) {
+        msg += `   🔗 ${fileUrl}\n`;
+      }
+    } else {
+      msg += `*${noUrut}. No. Agenda ${noAgenda}* — \`${noSurat}\`\n`;
+      msg += `   📅 Tgl: ${tgl}` + (isMasuk && item.tglMasuk ? ` (Diterima: ${formatDateIndo(item.tglMasuk)})` : "") + `\n`;
+      msg += `   ${isMasuk ? "🏢 Pengirim" : "🎯 Kepada"}: ${pihak}\n`;
+      msg += `   📝 Perihal: ${perihal}\n`;
+      if (includeLinks) {
+        if (hasFile && fileUrl && fileUrl.includes("http") && !fileUrl.includes("/folders/")) {
+          msg += `   🔗 Drive: ${fileUrl}\n`;
+        } else if (hasFile) {
+          msg += `   ✅ Status Berkas: Tersedia di Drive\n`;
+        } else {
+          msg += `   ⚠️ Status Berkas: Belum ada berkas Drive\n`;
+        }
+      }
+      msg += `\n`;
+    }
+  });
+
+  if (includeFolderLink) {
+    const folderUrl = isMasuk
+      ? (state.driveMasukUrl || "https://drive.google.com/drive/folders/11QCXz3fc9TCr993YIWIrH5JPwBr3my2W")
+      : (state.driveKeluarUrl || "https://drive.google.com/drive/folders/15sHeKCXOjXDAFfHJtzKKZYA9OpYQb3R5");
+    msg += `📂 *Folder Arsip ${isMasuk ? "Surat Masuk" : "Surat Keluar"}:*\n${folderUrl}\n\n`;
+  }
+
+  msg += `━━━━━━━━━━━━━━━━━━━━━━━━━━\n`;
+  msg += `_Laporan batch otomatis Sistem Agenda Surat SMAS YWKA Bandung._`;
+
+  return msg;
+}
+
+/**
+ * Perbarui teks pratinjau WA saat opsi batch diubah
+ */
+function refreshBatchWaPreview() {
+  if (!currentWaReportData || !currentWaReportData.isBatch) return;
+
+  const selStatus = document.getElementById("waBatchStatusSelect");
+  const customStatus = document.getElementById("waBatchCustomStatusInput");
+  const chkLinks = document.getElementById("waBatchIncludeLinks");
+  const chkCompact = document.getElementById("waBatchCompactMode");
+  const chkFolder = document.getElementById("waBatchIncludeFolderLink");
+
+  let statusLabel = "Update Laporan & Rekapitulasi Berkas Surat";
+  if (selStatus) {
+    if (selStatus.value === "custom") {
+      if (customStatus) customStatus.style.display = "block";
+      statusLabel = (customStatus && customStatus.value.trim()) ? customStatus.value.trim() : "Update Laporan Agenda Surat";
+    } else {
+      if (customStatus) customStatus.style.display = "none";
+      statusLabel = selStatus.value;
+    }
+  }
+
+  const text = generateBatchWaReportText({
+    type: currentWaReportData.type,
+    items: currentWaReportData.items || [],
+    statusLabel,
+    includeLinks: chkLinks ? chkLinks.checked : true,
+    compactMode: chkCompact ? chkCompact.checked : false,
+    includeFolderLink: chkFolder ? chkFolder.checked : true
+  });
+
+  currentWaReportData.text = text;
+  const textArea = document.getElementById("waReportPreviewText");
+  if (textArea) textArea.value = text;
+  updateWaPreviewStats(text);
+}
+
+/**
+ * Buka Modal Laporan Batch WhatsApp untuk Surat Keluar atau Surat Masuk
+ */
+function openBatchWaReportModal(type = "keluar") {
+  const isMasuk = (type === "masuk");
+  const selectedSet = isMasuk ? state.selectedMasukIds : state.selectedKeluarIds;
+  const sourceList = isMasuk ? state.suratMasuk : state.suratKeluar;
+
+  if (!selectedSet || selectedSet.size === 0) {
+    showToast(`Pilih minimal satu ${isMasuk ? "surat masuk" : "surat keluar"} terlebih dahulu!`, "warning");
+    return;
+  }
+
+  const items = Array.from(selectedSet)
+    .map(id => sourceList.find(it => it.id === id))
+    .filter(Boolean);
+
+  if (items.length === 0) {
+    showToast("Data surat terpilih tidak ditemukan!", "error");
+    return;
+  }
+
+  currentWaReportData = {
+    isBatch: true,
+    type,
+    items,
+    text: ""
+  };
+
+  const modal = document.getElementById("modalWaReport");
+  const headerTitle = document.getElementById("waModalHeaderTitle");
+  const bannerTitle = document.getElementById("waModalBannerTitle");
+  const bannerDesc = document.getElementById("waModalBannerDesc");
+  const batchControls = document.getElementById("waBatchControls");
+  const chkCompact = document.getElementById("waBatchCompactMode");
+  const phoneDisplay = document.getElementById("waTargetPhoneDisplay");
+  const btnSendPersonal = document.getElementById("btnSendWaPersonal");
+
+  if (headerTitle) {
+    headerTitle.innerHTML = `<i class="fa-brands fa-whatsapp" style="font-size: 22px;"></i> Laporan Batch WhatsApp (${items.length} ${isMasuk ? "Surat Masuk" : "Surat Keluar"})`;
+  }
+  if (bannerTitle) {
+    bannerTitle.textContent = `${items.length} ${isMasuk ? "Surat Masuk" : "Surat Keluar"} Siap Dilaporkan!`;
+  }
+  if (bannerDesc) {
+    bannerDesc.textContent = "Sesuaikan keterangan update laporan di bawah ini, lalu kirim ke WhatsApp Anda atau bagikan ke Grup TAS.";
+  }
+  if (batchControls) batchControls.style.display = "block";
+  if (chkCompact) chkCompact.checked = items.length > 10;
+
+  const targetPhone = state.waPhone || localStorage.getItem("settings_wa_phone") || DEFAULT_WA_PHONE;
+  if (phoneDisplay) phoneDisplay.textContent = formatWaPhoneDisplay(targetPhone);
+  if (btnSendPersonal) {
+    btnSendPersonal.innerHTML = `<i class="fa-brands fa-whatsapp" style="font-size: 19px;"></i> Kirim ke WhatsApp Saya (${formatWaPhoneDisplay(targetPhone)})`;
+  }
+
+  refreshBatchWaPreview();
+  if (modal) modal.classList.add("show");
+}
+
+/**
  * Buka Modal Laporan Bukti Kerja WhatsApp
  */
 function openWaReportModal({ type = "keluar", item = {}, driveUrl = "" }) {
@@ -10266,6 +10479,7 @@ function openWaReportModal({ type = "keluar", item = {}, driveUrl = "" }) {
   const text = generateWaReportText({ type, item, driveUrl: finalDriveUrl });
 
   currentWaReportData = {
+    isBatch: false,
     type,
     item,
     driveUrl: finalDriveUrl,
@@ -10273,12 +10487,26 @@ function openWaReportModal({ type = "keluar", item = {}, driveUrl = "" }) {
   };
 
   const modal = document.getElementById("modalWaReport");
+  const headerTitle = document.getElementById("waModalHeaderTitle");
+  const bannerTitle = document.getElementById("waModalBannerTitle");
+  const bannerDesc = document.getElementById("waModalBannerDesc");
+  const batchControls = document.getElementById("waBatchControls");
   const textArea = document.getElementById("waReportPreviewText");
   const phoneDisplay = document.getElementById("waTargetPhoneDisplay");
+
+  if (headerTitle) {
+    headerTitle.innerHTML = `<i class="fa-brands fa-whatsapp" style="font-size: 22px;"></i> Laporan Bukti Kerja WhatsApp`;
+  }
+  if (bannerTitle) bannerTitle.textContent = "Berkas Terunggah & Disinkronkan!";
+  if (bannerDesc) {
+    bannerDesc.textContent = "Kirimkan bukti pengerjaan ini langsung ke nomor WhatsApp Anda atau bagikan ke Grup Administrasi TAS YWKA.";
+  }
+  if (batchControls) batchControls.style.display = "none";
 
   const targetPhone = state.waPhone || localStorage.getItem("settings_wa_phone") || DEFAULT_WA_PHONE;
 
   if (textArea) textArea.value = text;
+  updateWaPreviewStats(text);
   if (phoneDisplay) phoneDisplay.textContent = formatWaPhoneDisplay(targetPhone);
 
   const btnSendPersonal = document.getElementById("btnSendWaPersonal");
@@ -10293,12 +10521,13 @@ function openWaReportModal({ type = "keluar", item = {}, driveUrl = "" }) {
  * Eksekusi Kirim WhatsApp (Personal atau Bagikan ke Grup TAS / Kontak Lain)
  */
 function sendWaReport(isPersonal = true) {
-  if (!currentWaReportData || !currentWaReportData.text) {
+  const textArea = document.getElementById("waReportPreviewText");
+  const text = (textArea && textArea.value.trim()) ? textArea.value : (currentWaReportData && currentWaReportData.text ? currentWaReportData.text : "");
+  if (!text) {
     showToast("Tidak ada data laporan yang siap dikirim!", "warning");
     return;
   }
 
-  const text = currentWaReportData.text;
   let url = "";
 
   if (isPersonal) {
@@ -10368,13 +10597,46 @@ function initWaModule() {
 
   if (btnCopy) {
     btnCopy.addEventListener("click", () => {
-      const text = currentWaReportData?.text || document.getElementById("waReportPreviewText")?.value || "";
+      const textArea = document.getElementById("waReportPreviewText");
+      const text = (textArea && textArea.value) ? textArea.value : (currentWaReportData?.text || "");
       if (text) {
         copyText(text, "✅ Format laporan bukti kerja WhatsApp berhasil disalin ke clipboard!");
       } else {
         showToast("Teks laporan masih kosong!", "warning");
       }
     });
+  }
+
+  // Batch WA Controls & Live Edit Listeners
+  const waPreviewTextArea = document.getElementById("waReportPreviewText");
+  if (waPreviewTextArea) {
+    waPreviewTextArea.addEventListener("input", () => {
+      if (currentWaReportData) {
+        currentWaReportData.text = waPreviewTextArea.value;
+      }
+      updateWaPreviewStats(waPreviewTextArea.value);
+    });
+  }
+
+  const selBatchStatus = document.getElementById("waBatchStatusSelect");
+  const customBatchStatus = document.getElementById("waBatchCustomStatusInput");
+  const chkBatchLinks = document.getElementById("waBatchIncludeLinks");
+  const chkBatchCompact = document.getElementById("waBatchCompactMode");
+  const chkBatchFolder = document.getElementById("waBatchIncludeFolderLink");
+
+  if (selBatchStatus) selBatchStatus.addEventListener("change", refreshBatchWaPreview);
+  if (customBatchStatus) customBatchStatus.addEventListener("input", refreshBatchWaPreview);
+  if (chkBatchLinks) chkBatchLinks.addEventListener("change", refreshBatchWaPreview);
+  if (chkBatchCompact) chkBatchCompact.addEventListener("change", refreshBatchWaPreview);
+  if (chkBatchFolder) chkBatchFolder.addEventListener("change", refreshBatchWaPreview);
+
+  const btnBatchWaKeluar = document.getElementById("btnOpenBatchWaKeluar");
+  if (btnBatchWaKeluar) {
+    btnBatchWaKeluar.addEventListener("click", () => openBatchWaReportModal("keluar"));
+  }
+  const btnBatchWaMasuk = document.getElementById("btnOpenBatchWaMasuk");
+  if (btnBatchWaMasuk) {
+    btnBatchWaMasuk.addEventListener("click", () => openBatchWaReportModal("masuk"));
   }
 
   if (linkEdit && modal) {
@@ -10436,8 +10698,601 @@ function initWaModule() {
 // Window exports
 window.openWaReportForRow = openWaReportForRow;
 window.openWaReportModal = openWaReportModal;
+window.openBatchWaReportModal = openBatchWaReportModal;
 window.sendWaReport = sendWaReport;
 window.initWaModule = initWaModule;
+
+// ===================================================================
+// MODUL DOWNLOAD BATCH ARSIP GOOGLE DRIVE (.ZIP) UNTUK PENGGUNA AWAM
+// ===================================================================
+
+let batchDownloadContext = {
+  type: "keluar",
+  entries: [],
+  isRunning: false,
+  cancelled: false
+};
+
+/**
+ * Ekstrak Google Drive File ID dari berbagai format URL Drive
+ */
+function extractGoogleDriveFileId(url) {
+  if (!url) return "";
+  const str = String(url).trim();
+  if (!str || str.includes("/folders/")) return "";
+
+  const m1 = str.match(/\/file\/d\/([a-zA-Z0-9_-]{15,})/);
+  if (m1 && m1[1]) return m1[1];
+
+  const m2 = str.match(/[?&]id=([a-zA-Z0-9_-]{15,})/);
+  if (m2 && m2[1]) return m2[1];
+
+  const m3 = str.match(/\/d\/([a-zA-Z0-9_-]{15,})/);
+  if (m3 && m3[1]) return m3[1];
+
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(str)) return str;
+  return "";
+}
+
+/**
+ * Tentukan ekstensi berkas dari nama asli atau MIME type
+ */
+function resolveArchiveExtension(origName, mimeType) {
+  if (origName && origName.includes(".")) {
+    const extMatch = origName.match(/\.([a-zA-Z0-9]{1,8})$/);
+    if (extMatch && extMatch[1]) return "." + extMatch[1].toLowerCase();
+  }
+  const mime = String(mimeType || "").toLowerCase();
+  if (mime.includes("pdf")) return ".pdf";
+  if (mime.includes("jpeg") || mime.includes("jpg")) return ".jpg";
+  if (mime.includes("png")) return ".png";
+  if (mime.includes("webp")) return ".webp";
+  if (mime.includes("wordprocessingml") || mime.includes("msword")) return mime.includes("wordprocessingml") ? ".docx" : ".doc";
+  if (mime.includes("spreadsheetml") || mime.includes("excel")) return ".xlsx";
+  return ".pdf";
+}
+
+/**
+ * Buat nama berkas rapi & aman di dalam ZIP (NoAgenda_Perihal.ext)
+ */
+function buildSafeArchiveFileName(item, type, origName = "", mimeType = "", usedNames = new Set()) {
+  const isMasuk = (type === "masuk");
+  const rawNo = isMasuk
+    ? (item.noUrut || item.noAgenda || "Surat")
+    : (item.noAgenda || item.noUrut || "Surat");
+  const cleanNo = String(rawNo).replace(/[\\/:*?"<>|\r\n]+/g, "-").trim();
+
+  const rawPerihal = String(item.perihal || "Arsip_Surat")
+    .replace(/[\\/:*?"<>|\r\n]+/g, " ")
+    .replace(/\s+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  const shortPerihal = rawPerihal.substring(0, 55) || "Arsip_Surat";
+
+  const ext = resolveArchiveExtension(origName, mimeType);
+  const baseName = `${cleanNo}_${shortPerihal}`;
+
+  let candidate = `${baseName}${ext}`;
+  let counter = 2;
+  while (usedNames.has(candidate.toLowerCase())) {
+    candidate = `${baseName}_${counter}${ext}`;
+    counter++;
+  }
+  usedNames.add(candidate.toLowerCase());
+  return candidate;
+}
+
+/**
+ * Konversi Base64 string menjadi Uint8Array
+ */
+function base64ToUint8Array(base64Str) {
+  const cleanB64 = String(base64Str || "").replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
+  const binaryString = atob(cleanB64);
+  const len = binaryString.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/**
+ * Hitung CRC32 untuk format ZIP standar
+ */
+const ZIP_CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function computeZipCrc32(bytes) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    crc = ZIP_CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/**
+ * Pembentuk file .ZIP murni di browser (STORE mode, UTF-8 filename, tanpa dependensi eksternal)
+ */
+function createZipBlob(files) {
+  const encoder = new TextEncoder();
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+
+  const now = new Date();
+  const dosTime = ((now.getHours() & 0x1f) << 11) | ((now.getMinutes() & 0x3f) << 5) | ((now.getSeconds() >> 1) & 0x1f);
+  const dosDate = (((Math.max(1980, now.getFullYear()) - 1980) & 0x7f) << 9) | (((now.getMonth() + 1) & 0x0f) << 5) | (now.getDate() & 0x1f);
+
+  files.forEach(file => {
+    const nameBytes = encoder.encode(file.name);
+    const dataBytes = file.bytes instanceof Uint8Array ? file.bytes : new Uint8Array(file.bytes);
+    const crc = computeZipCrc32(dataBytes);
+    const size = dataBytes.length;
+
+    // Local File Header (30 bytes + name)
+    const lh = new Uint8Array(30 + nameBytes.length);
+    const lhv = new DataView(lh.buffer);
+    lhv.setUint32(0, 0x04034b50, true); // Local file header signature
+    lhv.setUint16(4, 20, true);         // Version needed (2.0)
+    lhv.setUint16(6, 0x0800, true);     // UTF-8 filename flag
+    lhv.setUint16(8, 0, true);          // Compression method: 0 (STORE)
+    lhv.setUint16(10, dosTime, true);
+    lhv.setUint16(12, dosDate, true);
+    lhv.setUint32(14, crc, true);
+    lhv.setUint32(18, size, true);
+    lhv.setUint32(22, size, true);
+    lhv.setUint16(26, nameBytes.length, true);
+    lhv.setUint16(28, 0, true);
+    lh.set(nameBytes, 30);
+
+    localParts.push(lh, dataBytes);
+
+    // Central Directory Header (46 bytes + name)
+    const ch = new Uint8Array(46 + nameBytes.length);
+    const chv = new DataView(ch.buffer);
+    chv.setUint32(0, 0x02014b50, true); // Central file header signature
+    chv.setUint16(4, 20, true);         // Version made by
+    chv.setUint16(6, 20, true);         // Version needed
+    chv.setUint16(8, 0x0800, true);     // UTF-8 filename flag
+    chv.setUint16(10, 0, true);         // Compression: STORE
+    chv.setUint16(12, dosTime, true);
+    chv.setUint16(14, dosDate, true);
+    chv.setUint32(16, crc, true);
+    chv.setUint32(20, size, true);
+    chv.setUint32(24, size, true);
+    chv.setUint16(28, nameBytes.length, true);
+    chv.setUint16(30, 0, true);
+    chv.setUint16(32, 0, true);
+    chv.setUint16(34, 0, true);
+    chv.setUint16(36, 0, true);
+    chv.setUint32(38, 0, true);
+    chv.setUint32(42, offset, true);    // Relative offset of local header
+    ch.set(nameBytes, 46);
+
+    centralParts.push(ch);
+    offset += lh.length + size;
+  });
+
+  let centralSize = 0;
+  centralParts.forEach(part => { centralSize += part.length; });
+
+  // End of Central Directory Record (22 bytes)
+  const eocd = new Uint8Array(22);
+  const eocdv = new DataView(eocd.buffer);
+  eocdv.setUint32(0, 0x06054b50, true);
+  eocdv.setUint16(4, 0, true);
+  eocdv.setUint16(6, 0, true);
+  eocdv.setUint16(8, files.length, true);
+  eocdv.setUint16(10, files.length, true);
+  eocdv.setUint32(12, centralSize, true);
+  eocdv.setUint32(16, offset, true);
+  eocdv.setUint16(20, 0, true);
+
+  return new Blob([...localParts, ...centralParts, eocd], { type: "application/zip" });
+}
+
+/**
+ * Render tabel daftar berkas di Modal Download Batch ZIP
+ */
+function renderBatchDownloadTable() {
+  const tbody = document.getElementById("tbodyBatchDownloadItems");
+  if (!tbody) return;
+
+  const entries = batchDownloadContext.entries || [];
+  let html = "";
+
+  entries.forEach((entry, idx) => {
+    const item = entry.item;
+    const isMasuk = (batchDownloadContext.type === "masuk");
+    const noAgenda = isMasuk ? (item.noUrut || item.noAgenda || "-") : (item.noAgenda || item.noUrut || "-");
+
+    let badgeHtml = "";
+    if (entry.status === "ready") {
+      badgeHtml = `<span class="badge-tab-pill has-file"><i class="fa-solid fa-check"></i> Siap Diunduh</span>`;
+    } else if (entry.status === "missing") {
+      badgeHtml = `<span class="badge-tab-pill" style="background: #f1f5f9; color: #64748b;"><i class="fa-regular fa-file"></i> Belum Ada Berkas</span>`;
+    } else if (entry.status === "downloading") {
+      badgeHtml = `<span class="badge-tab-pill" style="background: #eef2ff; color: #4f46e5;"><i class="fa-solid fa-spinner fa-spin"></i> Mengunduh...</span>`;
+    } else if (entry.status === "done") {
+      badgeHtml = `<span class="badge-tab-pill has-file"><i class="fa-solid fa-file-zipper"></i> Masuk ZIP</span>`;
+    } else if (entry.status === "too_large") {
+      badgeHtml = `<span class="badge-tab-pill" style="background: #fef3c7; color: #92400e;"><i class="fa-solid fa-triangle-exclamation"></i> &gt;25 MB (Lewati)</span>`;
+    } else {
+      badgeHtml = `<span class="badge-tab-pill" style="background: #fee2e2; color: #b91c1c;"><i class="fa-solid fa-xmark"></i> Gagal</span>`;
+    }
+
+    html += `
+      <tr>
+        <td style="text-align: center; font-weight: 600;">${idx + 1}</td>
+        <td><strong>${escapeHtml(noAgenda)}</strong></td>
+        <td title="${escapeHtml(item.perihal || "-")}">${escapeHtml(item.perihal || "-")}</td>
+        <td style="font-family: monospace; font-size: 11.5px; color: #334155;">${entry.hasSource ? escapeHtml(entry.archiveName) : "-"}</td>
+        <td style="text-align: center;">${badgeHtml}</td>
+      </tr>
+    `;
+  });
+
+  tbody.innerHTML = html;
+}
+
+/**
+ * Buka Modal Download Batch Arsip Google Drive (.ZIP)
+ */
+function openBatchDownloadModal(type = "keluar") {
+  const isMasuk = (type === "masuk");
+  const selectedSet = isMasuk ? state.selectedMasukIds : state.selectedKeluarIds;
+  const sourceList = isMasuk ? state.suratMasuk : state.suratKeluar;
+
+  if (!selectedSet || selectedSet.size === 0) {
+    showToast(`Pilih minimal satu ${isMasuk ? "surat masuk" : "surat keluar"} terlebih dahulu!`, "warning");
+    return;
+  }
+
+  const items = Array.from(selectedSet)
+    .map(id => sourceList.find(it => it.id === id))
+    .filter(Boolean);
+
+  if (items.length === 0) {
+    showToast("Data surat terpilih tidak ditemukan!", "error");
+    return;
+  }
+
+  const usedNames = new Set();
+  const entries = items.map(item => {
+    const rawUrl = getDriveLinkHref(item, type);
+    const fileId = extractGoogleDriveFileId(rawUrl);
+    const hasLocal = Boolean(item.fileBase64);
+    const hasSource = Boolean(fileId || hasLocal);
+    const archiveName = hasSource
+      ? buildSafeArchiveFileName(item, type, item.fileName || "", item.fileMimeType || "", usedNames)
+      : "";
+
+    return {
+      item,
+      fileId,
+      hasLocal,
+      hasSource,
+      archiveName,
+      status: hasSource ? "ready" : "missing"
+    };
+  });
+
+  batchDownloadContext = {
+    type,
+    entries,
+    isRunning: false,
+    cancelled: false
+  };
+
+  const readyCount = entries.filter(e => e.hasSource).length;
+  const missingCount = entries.length - readyCount;
+
+  const titleEl = document.getElementById("batchDownloadModalTitle");
+  const totalBadge = document.getElementById("batchDownloadTotalBadge");
+  const readyBadge = document.getElementById("batchDownloadReadyBadge");
+  const missingBadge = document.getElementById("batchDownloadMissingBadge");
+  const zipInput = document.getElementById("batchDownloadZipName");
+  const execCount = document.getElementById("batchDownloadExecCount");
+  const btnExec = document.getElementById("btnExecuteBatchDownloadZip");
+  const btnAlt = document.getElementById("btnBatchDownloadDirectAlt");
+  const progressWrap = document.getElementById("batchDownloadProgressWrap");
+  const fallbackBox = document.getElementById("batchDownloadFallbackBox");
+
+  if (titleEl) {
+    titleEl.innerHTML = `<i class="fa-solid fa-file-zipper"></i> Download Batch Arsip ${isMasuk ? "Surat Masuk" : "Surat Keluar"} (.ZIP)`;
+  }
+  if (totalBadge) totalBadge.textContent = `${entries.length} Surat Dipilih`;
+  if (readyBadge) readyBadge.textContent = `${readyCount} Siap Diunduh`;
+  if (missingBadge) {
+    missingBadge.textContent = `${missingCount} Belum Ada Berkas`;
+    missingBadge.style.display = missingCount > 0 ? "inline-flex" : "none";
+  }
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  if (zipInput) {
+    zipInput.value = `Arsip_${isMasuk ? "Surat_Masuk" : "Surat_Keluar"}_YWKA_${todayIso}.zip`;
+  }
+  if (execCount) execCount.textContent = readyCount;
+  if (btnExec) {
+    btnExec.disabled = readyCount === 0;
+    btnExec.innerHTML = `<i class="fa-solid fa-file-zipper"></i> Unduh 1 File ZIP (<span id="batchDownloadExecCount">${readyCount}</span> Berkas)`;
+  }
+  if (btnAlt) btnAlt.disabled = readyCount === 0;
+  if (progressWrap) progressWrap.style.display = "none";
+  if (fallbackBox) fallbackBox.style.display = "none";
+
+  renderBatchDownloadTable();
+  const modal = document.getElementById("modalBatchDownload");
+  if (modal) modal.classList.add("show");
+}
+
+/**
+ * Eksekusi pengunduhan semua berkas Drive terpilih menjadi 1 file .ZIP
+ */
+async function executeBatchDownloadZip() {
+  if (batchDownloadContext.isRunning) return;
+
+  const readyEntries = (batchDownloadContext.entries || []).filter(e => e.hasSource);
+  if (readyEntries.length === 0) {
+    showToast("Tidak ada surat terpilih yang memiliki berkas untuk diunduh!", "warning");
+    return;
+  }
+
+  const needsAppsScript = readyEntries.some(e => e.fileId && !e.hasLocal);
+  if (needsAppsScript && !state.appsScriptUrl) {
+    const fallbackBox = document.getElementById("batchDownloadFallbackBox");
+    if (fallbackBox) fallbackBox.style.display = "block";
+    showToast("URL Web App Apps Script belum terpasang. Gunakan unduh alternatif atau atur di Koneksi Spreadsheet.", "warning");
+    return;
+  }
+
+  batchDownloadContext.isRunning = true;
+  batchDownloadContext.cancelled = false;
+
+  const btnExec = document.getElementById("btnExecuteBatchDownloadZip");
+  const btnAlt = document.getElementById("btnBatchDownloadDirectAlt");
+  const progressWrap = document.getElementById("batchDownloadProgressWrap");
+  const progressText = document.getElementById("batchDownloadProgressText");
+  const progressPct = document.getElementById("batchDownloadProgressPct");
+  const progressFill = document.getElementById("batchDownloadProgressFill");
+  const fallbackBox = document.getElementById("batchDownloadFallbackBox");
+
+  if (fallbackBox) fallbackBox.style.display = "none";
+  if (progressWrap) progressWrap.style.display = "block";
+  if (btnExec) {
+    btnExec.disabled = true;
+    btnExec.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Mengunduh Berkas...`;
+  }
+  if (btnAlt) btnAlt.disabled = true;
+
+  const zipFiles = [];
+  const usedNames = new Set();
+  let successCount = 0;
+  let failCount = 0;
+  let outdatedScriptDetected = false;
+
+  for (let i = 0; i < readyEntries.length; i++) {
+    if (batchDownloadContext.cancelled) break;
+
+    const entry = readyEntries[i];
+    const pct = Math.round((i / readyEntries.length) * 100);
+    if (progressText) progressText.textContent = `Mengunduh berkas ${i + 1} dari ${readyEntries.length}: ${entry.archiveName}`;
+    if (progressPct) progressPct.textContent = `${pct}%`;
+    if (progressFill) progressFill.style.width = `${pct}%`;
+
+    entry.status = "downloading";
+    renderBatchDownloadTable();
+
+    try {
+      if (entry.hasLocal && entry.item.fileBase64) {
+        const bytes = base64ToUint8Array(entry.item.fileBase64);
+        const finalName = buildSafeArchiveFileName(
+          entry.item,
+          batchDownloadContext.type,
+          entry.item.fileName || entry.archiveName,
+          entry.item.fileMimeType || "",
+          usedNames
+        );
+        entry.archiveName = finalName;
+        zipFiles.push({ name: finalName, bytes });
+        entry.status = "done";
+        successCount++;
+      } else if (entry.fileId) {
+        const res = await fetch(state.appsScriptUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain" },
+          body: JSON.stringify({
+            action: "get_drive_file_base64",
+            file_id: entry.fileId
+          })
+        });
+        const json = await res.json();
+
+        if (json && json.status === "success" && json.base64) {
+          const bytes = base64ToUint8Array(json.base64);
+          const finalName = buildSafeArchiveFileName(
+            entry.item,
+            batchDownloadContext.type,
+            json.fileName || entry.archiveName,
+            json.mimeType || "",
+            usedNames
+          );
+          entry.archiveName = finalName;
+          zipFiles.push({ name: finalName, bytes });
+          entry.status = "done";
+          successCount++;
+        } else if (json && json.status === "too_large") {
+          entry.status = "too_large";
+          failCount++;
+        } else {
+          const errMsg = (json && json.message) ? String(json.message) : "";
+          if (errMsg.toLowerCase().includes("aksi tidak dikenal")) {
+            outdatedScriptDetected = true;
+            entry.status = "ready";
+            break;
+          }
+          entry.status = "error";
+          failCount++;
+        }
+      }
+    } catch (err) {
+      console.warn("Gagal mengunduh berkas Drive:", entry.fileId, err);
+      entry.status = "error";
+      failCount++;
+    }
+
+    renderBatchDownloadTable();
+  }
+
+  if (outdatedScriptDetected) {
+    batchDownloadContext.isRunning = false;
+    if (progressWrap) progressWrap.style.display = "none";
+    if (fallbackBox) fallbackBox.style.display = "block";
+    if (btnExec) {
+      btnExec.disabled = false;
+      btnExec.innerHTML = `<i class="fa-solid fa-file-zipper"></i> Unduh 1 File ZIP (<span id="batchDownloadExecCount">${readyEntries.length}</span> Berkas)`;
+    }
+    if (btnAlt) btnAlt.disabled = false;
+    showToast("Apps Script masih versi lama. Perbarui ke v3.10 atau gunakan tombol 'Unduh Langsung Satu-per-Satu'!", "warning");
+    return;
+  }
+
+  if (!batchDownloadContext.cancelled && zipFiles.length > 0) {
+    if (progressText) progressText.textContent = `Menyusun file ZIP (${zipFiles.length} berkas)...`;
+    if (progressPct) progressPct.textContent = `95%`;
+    if (progressFill) progressFill.style.width = `95%`;
+
+    const zipBlob = createZipBlob(zipFiles);
+    const zipInput = document.getElementById("batchDownloadZipName");
+    let zipFileName = (zipInput && zipInput.value.trim()) ? zipInput.value.trim() : `Arsip_Surat_YWKA.zip`;
+    zipFileName = zipFileName.replace(/[\\/:*?"<>|]+/g, "_");
+    if (!zipFileName.toLowerCase().endsWith(".zip")) zipFileName += ".zip";
+
+    const downloadUrl = URL.createObjectURL(zipBlob);
+    const a = document.createElement("a");
+    a.href = downloadUrl;
+    a.download = zipFileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(downloadUrl), 4000);
+
+    if (progressText) progressText.textContent = `Selesai! ${zipFiles.length} berkas berhasil diunduh dalam ${zipFileName}`;
+    if (progressPct) progressPct.textContent = `100%`;
+    if (progressFill) progressFill.style.width = `100%`;
+
+    showToast(
+      failCount > 0
+        ? `✅ ${successCount} berkas berhasil diunduh ke ZIP (${failCount} berkas dilewati/gagal).`
+        : `✅ Berhasil mengunduh ${successCount} berkas dalam 1 file ZIP (${zipFileName})!`,
+      "success"
+    );
+  } else if (!batchDownloadContext.cancelled) {
+    if (progressWrap) progressWrap.style.display = "none";
+    showToast("❌ Tidak ada berkas yang berhasil diunduh ke dalam ZIP.", "error");
+  }
+
+  batchDownloadContext.isRunning = false;
+  if (btnExec) {
+    btnExec.disabled = false;
+    btnExec.innerHTML = `<i class="fa-solid fa-file-zipper"></i> Unduh 1 File ZIP (<span id="batchDownloadExecCount">${readyEntries.length}</span> Berkas)`;
+  }
+  if (btnAlt) btnAlt.disabled = false;
+}
+
+/**
+ * Fallback: Unduh berkas Drive langsung satu per satu (via uc?export=download) tanpa membuka Drive Viewer
+ */
+function executeBatchDownloadDirectFallback() {
+  const readyEntries = (batchDownloadContext.entries || []).filter(e => e.hasSource);
+  if (readyEntries.length === 0) {
+    showToast("Tidak ada berkas yang siap diunduh!", "warning");
+    return;
+  }
+
+  showToast(`Memulai unduhan langsung untuk ${readyEntries.length} berkas (izinkan pop-up/multiple downloads jika diminta browser)...`, "info");
+
+  readyEntries.forEach((entry, idx) => {
+    setTimeout(() => {
+      if (entry.hasLocal && entry.item.fileBase64) {
+        const bytes = base64ToUint8Array(entry.item.fileBase64);
+        const blob = new Blob([bytes], { type: entry.item.fileMimeType || "application/octet-stream" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = entry.archiveName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 3000);
+      } else if (entry.fileId) {
+        const directUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(entry.fileId)}`;
+        window.open(directUrl, `_blank`);
+      }
+      entry.status = "done";
+      renderBatchDownloadTable();
+    }, idx * 650);
+  });
+}
+
+/**
+ * Inisialisasi Event Listener Modul Download Batch ZIP
+ */
+function initBatchDownloadModule() {
+  const modal = document.getElementById("modalBatchDownload");
+  const btnClose = document.getElementById("btnCloseBatchDownloadModal");
+  const btnCloseFooter = document.getElementById("btnCloseBatchDownloadFooter");
+  const btnKeluar = document.getElementById("btnOpenBatchDownloadKeluar");
+  const btnMasuk = document.getElementById("btnOpenBatchDownloadMasuk");
+  const btnExec = document.getElementById("btnExecuteBatchDownloadZip");
+  const btnAlt = document.getElementById("btnBatchDownloadDirectAlt");
+  const btnFallbackDirect = document.getElementById("btnBatchDownloadDirectFallback");
+  const btnGoAppsScript = document.getElementById("btnGoToAppsScriptForZip");
+
+  const closeModal = () => {
+    if (batchDownloadContext.isRunning) {
+      batchDownloadContext.cancelled = true;
+    }
+    if (modal) modal.classList.remove("show");
+  };
+
+  if (btnClose) btnClose.addEventListener("click", closeModal);
+  if (btnCloseFooter) btnCloseFooter.addEventListener("click", closeModal);
+  if (modal) {
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) closeModal();
+    });
+  }
+
+  if (btnKeluar) btnKeluar.addEventListener("click", () => openBatchDownloadModal("keluar"));
+  if (btnMasuk) btnMasuk.addEventListener("click", () => openBatchDownloadModal("masuk"));
+  if (btnExec) btnExec.addEventListener("click", () => executeBatchDownloadZip());
+  if (btnAlt) btnAlt.addEventListener("click", () => executeBatchDownloadDirectFallback());
+  if (btnFallbackDirect) btnFallbackDirect.addEventListener("click", () => executeBatchDownloadDirectFallback());
+
+  if (btnGoAppsScript) {
+    btnGoAppsScript.addEventListener("click", () => {
+      closeModal();
+      switchTab("tab-koneksi");
+      setTimeout(() => {
+        const area = document.getElementById("appsScriptCodeArea");
+        if (area) area.scrollIntoView({ behavior: "smooth" });
+      }, 250);
+    });
+  }
+}
+
+window.openBatchDownloadModal = openBatchDownloadModal;
+window.executeBatchDownloadZip = executeBatchDownloadZip;
+window.initBatchDownloadModule = initBatchDownloadModule;
 
 /**
  * Hapus Berkas Drive yang ada (Kosongkan tautan di Spreadsheet & buang berkas di Drive ke Sampah)
@@ -10622,6 +11477,12 @@ function updateBatchMasukBar() {
   if (printBtnCount) printBtnCount.textContent = count;
   if (btnCount) btnCount.textContent = count;
   if (deleteBtnCount) deleteBtnCount.textContent = count;
+
+  const waBtnCount = document.getElementById("batchWaMasukBtnCount");
+  if (waBtnCount) waBtnCount.textContent = count;
+
+  const downloadBtnCount = document.getElementById("batchDownloadMasukBtnCount");
+  if (downloadBtnCount) downloadBtnCount.textContent = count;
 
   if (count > 0) {
     bar.style.display = "flex";
