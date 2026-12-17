@@ -1,7 +1,7 @@
 /**
  * ===================================================================
  * GOOGLE APPS SCRIPT - SISTEM AGENDA SURAT SMA YWKA BANDUNG
- * VERSI 3.13 (PERBAIKAN BATCH UPLOAD SURAT MASUK, PENOMORAN PRESISI ANTI-LONCAT, DAN HAPUS ISI + DRIVE SATUAN/BATCH)
+ * VERSI 3.14 (IMPOR & SINKRON FILE DRIVE SURAT MASUK LENGKAP + BATCH UPLOAD ANTI-LONCAT + HAPUS BERSIH)
  * ===================================================================
  * 
  * PANDUAN CEPAT PERBAIKAN:
@@ -1142,6 +1142,282 @@ function clearSingleSuratMasukRow(sheet, item, sheetValues) {
 }
 
 /**
+ * Helper: Pindai folder Google Drive "Surat Masuk 2026" & bandingkan dengan isi sheet SURAT MASUK 2026
+ * untuk menemukan berkas Drive yang belum tampil / belum terpasang link-nya di sistem.
+ */
+function listDriveMasukFilesPayload(ss) {
+  const fMasuk = getSuratMasukFolder();
+  if (!fMasuk) {
+    return { status: "error", message: "Folder Google Drive Surat Masuk 2026 tidak ditemukan!" };
+  }
+
+  const sheet = ss ? ss.getSheetByName(SHEET_SURAT_MASUK) : null;
+  const linkedFileIds = {};
+  const occupiedUruts = {};
+  const emptyUruts = [];
+  const existingNoLinkRows = [];
+  let maxSheetUrut = 0;
+
+  if (sheet && sheet.getLastRow() >= 2) {
+    const lastRow = sheet.getLastRow();
+    const values = sheet.getRange(2, 1, lastRow - 1, 10).getValues();
+    for (let i = 0; i < values.length; i++) {
+      const rUrutStr = String(values[i][0] || "").trim();
+      const rUrutNum = parseInt(rUrutStr, 10);
+      const rAgenda = String(values[i][1] || "").trim();
+      const rPerihal = String(values[i][4] || "").trim();
+      const rLampiran = String(values[i][9] || "").trim();
+      const fileId = extractDriveFileId(rLampiran);
+
+      if (!isNaN(rUrutNum) && rUrutNum > maxSheetUrut) maxSheetUrut = rUrutNum;
+
+      if (fileId) {
+        linkedFileIds[fileId] = { row: i + 2, noUrut: rUrutStr, noAgenda: rAgenda, perihal: rPerihal };
+      }
+      if (rAgenda || rPerihal) {
+        if (rUrutStr) occupiedUruts[rUrutStr] = { row: i + 2, noAgenda: rAgenda, perihal: rPerihal, hasDriveLink: Boolean(fileId) };
+        if (!fileId && rPerihal) {
+          existingNoLinkRows.push({
+            row: i + 2,
+            noUrut: rUrutStr,
+            noAgenda: rAgenda,
+            perihal: rPerihal
+          });
+        }
+      } else if (!isNaN(rUrutNum) && rUrutNum > 0) {
+        emptyUruts.push(rUrutNum);
+      }
+    }
+  }
+
+  const files = [];
+  const filesIter = fMasuk.getFiles();
+  while (filesIter.hasNext()) {
+    const f = filesIter.next();
+    if (f.isTrashed()) continue;
+
+    const fileId = f.getId();
+    const fileName = String(f.getName() || "").trim();
+    const driveUrl = "https://drive.google.com/file/d/" + fileId + "/view?usp=drivesdk";
+    try {
+      f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (eShare) { }
+
+    const baseName = fileName.replace(/\.[^/.]+$/, "").trim();
+    let extractedNoUrut = "";
+    let extractedPerihal = baseName;
+
+    const noMatch = baseName.match(/^(?:no\.?\s*)?(\d+)\s*[-–—:]\s*(.+)$/i);
+    if (noMatch) {
+      extractedNoUrut = noMatch[1].trim();
+      extractedPerihal = noMatch[2].trim();
+    } else {
+      const ag = extractAgendaFromFileName(fileName);
+      if (ag && /^\d+$/.test(ag)) extractedNoUrut = ag;
+    }
+
+    let modifiedDate = "";
+    try {
+      modifiedDate = formatToIndoDate(f.getLastUpdated());
+    } catch (eDt) { }
+
+    const linkedInfo = linkedFileIds[fileId] || null;
+    files.push({
+      fileId: fileId,
+      fileName: fileName,
+      driveUrl: driveUrl,
+      mimeType: f.getMimeType() || "application/pdf",
+      sizeBytes: f.getSize() || 0,
+      modifiedDate: modifiedDate,
+      extractedNoUrut: extractedNoUrut,
+      extractedPerihal: extractedPerihal,
+      isLinkedInSheet: Boolean(linkedInfo),
+      linkedSheetInfo: linkedInfo
+    });
+  }
+
+  files.sort(function (a, b) {
+    const na = parseInt(a.extractedNoUrut, 10);
+    const nb = parseInt(b.extractedNoUrut, 10);
+    if (!isNaN(na) && !isNaN(nb) && na !== nb) return na - nb;
+    if (!isNaN(na) && isNaN(nb)) return -1;
+    if (isNaN(na) && !isNaN(nb)) return 1;
+    return String(a.fileName || "").localeCompare(String(b.fileName || ""));
+  });
+
+  const unlinkedCount = files.filter(function (it) { return !it.isLinkedInSheet; }).length;
+  return {
+    status: "success",
+    files: files,
+    total_files: files.length,
+    total_unlinked: unlinkedCount,
+    empty_uruts: emptyUruts,
+    occupied_uruts: occupiedUruts,
+    existing_no_link_rows: existingNoLinkRows,
+    max_sheet_urut: maxSheetUrut
+  };
+}
+
+/**
+ * Helper Bersama: Tempatkan dan tulis satu data surat masuk ke baris tepat di SURAT MASUK 2026
+ * tanpa melompat atau menimpa nomor urut milik baris lain.
+ */
+function upsertSingleSuratMasukRow(sheet, item, stateCtx) {
+  const reqNoUrut = item.no_urut ? String(item.no_urut).trim() : "";
+  const reqNoAgenda = String(item.no_agenda || "-").trim() || "-";
+  const reqPerihal = item.perihal ? String(item.perihal).trim() : "";
+  const tglSuratMasuk = formatToIndoDate(item.tanggal_surat || "");
+  const tglDiterimaMasuk = formatToIndoDate(item.tanggal_diterima || "");
+
+  let driveFileUrl = String(item.existing_drive_url || item.drive_url || "").trim();
+  if (!driveFileUrl && item.fileBase64 && item.fileName) {
+    const stdMasukName = formatStandardDriveFileNameGas(reqNoUrut || reqNoAgenda, reqPerihal, item.fileName, item.fileMime);
+    driveFileUrl = uploadFileToGoogleDrive(
+      item.fileBase64,
+      stdMasukName,
+      item.fileMime || "application/pdf",
+      "Surat Masuk 2026",
+      item.old_drive_url || "",
+      reqNoAgenda && reqNoAgenda !== "-" ? reqNoAgenda : reqNoUrut
+    );
+    if (!driveFileUrl) {
+      throw new Error("Gagal mengunggah berkas ke Google Drive!");
+    }
+  }
+
+  let lampiranVal = driveFileUrl || item.lampiran || "Surat Masuk";
+  if (driveFileUrl) {
+    const drvId = extractDriveFileId(driveFileUrl);
+    if (drvId) {
+      try {
+        DriveApp.getFileById(drvId).setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      } catch (eShare) { }
+    }
+  }
+
+  const rangeData = stateCtx.rangeData;
+  let targetRowIndex = -1;
+  let finalNoUrut = reqNoUrut;
+  const allowOverwriteExisting = Boolean(item.allow_overwrite);
+
+  // 1.A. Jika target_row valid & no_urut cocok (atau kosong)
+  const explicitRow = parseInt(item.target_row || item.row_index, 10);
+  if (!isNaN(explicitRow) && explicitRow >= 2 && explicitRow <= rangeData.length + 1) {
+    const idx = explicitRow - 2;
+    const rowUrutStr = String(rangeData[idx][0] || "").trim();
+    const rowAgenda = String(rangeData[idx][1] || "").trim();
+    const rowPerihal = String(rangeData[idx][4] || "").trim();
+    if ((!rowAgenda && !rowPerihal) || allowOverwriteExisting || (reqNoAgenda !== "-" && rowAgenda.toLowerCase() === reqNoAgenda.toLowerCase())) {
+      if (!reqNoUrut || !rowUrutStr || rowUrutStr === reqNoUrut) {
+        targetRowIndex = explicitRow;
+        finalNoUrut = rowUrutStr || reqNoUrut;
+      }
+    }
+  }
+
+  // 1.B. Cegah duplikasi: Cek apakah no_agenda yang sama persis sudah ada di Spreadsheet
+  if (targetRowIndex < 0 && reqNoAgenda && reqNoAgenda !== "-") {
+    for (let i = 0; i < rangeData.length; i++) {
+      const rowUrut = String(rangeData[i][0] || "").trim();
+      const rowAgenda = String(rangeData[i][1] || "").trim();
+      if (rowAgenda && rowAgenda.toLowerCase() === reqNoAgenda.toLowerCase()) {
+        if (!reqNoUrut || !rowUrut || rowUrut === reqNoUrut || allowOverwriteExisting) {
+          targetRowIndex = i + 2;
+          finalNoUrut = rowUrut || finalNoUrut;
+          break;
+        }
+      }
+    }
+  }
+
+  // 1.C. Cari baris berdasarkan Nomor Urut yang diminta (Kolom A == reqNoUrut)
+  if (targetRowIndex < 0 && reqNoUrut) {
+    const reqNum = parseInt(reqNoUrut, 10);
+    for (let i = 0; i < rangeData.length; i++) {
+      const rowUrutStr = String(rangeData[i][0] || "").trim();
+      const rowNum = parseInt(rowUrutStr, 10);
+      const rowAgenda = String(rangeData[i][1] || "").trim();
+      const rowPerihal = String(rangeData[i][4] || "").trim();
+
+      if ((!isNaN(reqNum) && rowNum === reqNum) || rowUrutStr === reqNoUrut) {
+        if ((!rowAgenda && !rowPerihal) || allowOverwriteExisting) {
+          targetRowIndex = i + 2;
+          finalNoUrut = rowUrutStr || reqNoUrut;
+        }
+        break;
+      }
+    }
+  }
+
+  // 1.D. Jika reqNoUrut belum ada di Kolom A (atau slot reqNoUrut sudah terisi surat lain),
+  // cari slot kosong setelah baris terisi terakhir tanpa menimpa nomor urut baris lain
+  if (targetRowIndex < 0) {
+    const startSearchIdx = Math.max(0, stateCtx.lastFilledRow - 1);
+    for (let i = startSearchIdx; i < rangeData.length; i++) {
+      const rowUrut = String(rangeData[i][0] || "").trim();
+      const rowAgenda = String(rangeData[i][1] || "").trim();
+      const rowPerihal = String(rangeData[i][4] || "").trim();
+      if (!rowAgenda && !rowPerihal) {
+        if (!reqNoUrut || !rowUrut || rowUrut === reqNoUrut) {
+          targetRowIndex = i + 2;
+          finalNoUrut = rowUrut || reqNoUrut || String(stateCtx.maxExistingUrut + 1);
+          break;
+        }
+      }
+    }
+  }
+
+  // 1.E. Fallback aman: tambah baris baru tepat di bawah baris paling akhir dengan nomor berurutan
+  if (targetRowIndex < 0) {
+    targetRowIndex = Math.max(stateCtx.actualLastRow + 1, stateCtx.lastFilledRow + 1, 2);
+    if (!finalNoUrut || parseInt(finalNoUrut, 10) <= stateCtx.maxExistingUrut) {
+      finalNoUrut = String(Math.max(stateCtx.maxExistingUrut + 1, targetRowIndex - 1));
+    }
+  }
+
+  const rowData = [
+    sanitizeSheetCell(finalNoUrut),
+    sanitizeSheetCell(reqNoAgenda),
+    tglSuratMasuk,
+    tglDiterimaMasuk,
+    sanitizeSheetCell(reqPerihal),
+    sanitizeSheetCell(item.dari || "CABANG DINAS WIL.VII"),
+    sanitizeSheetCell(item.kepada || "SMA YWKA"),
+    sanitizeSheetCell(item.kode_klasifikasi || ""),
+    sanitizeSheetCell(item.keterangan || ""),
+    sanitizeSheetCell(lampiranVal)
+  ];
+
+  try {
+    writeSuratMasukRowSafely(sheet, targetRowIndex, rowData, item);
+  } catch (sheetWriteErr) {
+    if (!item.existing_drive_url && !item.drive_url && driveFileUrl) {
+      const newId = extractDriveFileId(driveFileUrl);
+      if (newId) safeTrashArchiveFileById(newId);
+    }
+    throw sheetWriteErr;
+  }
+
+  // Perbarui context memori agar item berikutnya dalam batch langsung melihat baris yang baru terisi
+  const arrIdx = targetRowIndex - 2;
+  while (rangeData.length <= arrIdx) {
+    rangeData.push(["", "", "", "", "", "", "", "", "", ""]);
+  }
+  rangeData[arrIdx] = rowData.slice();
+  const fnNum = parseInt(finalNoUrut, 10);
+  if (!isNaN(fnNum) && fnNum > stateCtx.maxExistingUrut) stateCtx.maxExistingUrut = fnNum;
+  if (targetRowIndex > stateCtx.lastFilledRow) stateCtx.lastFilledRow = targetRowIndex;
+  if (targetRowIndex > stateCtx.actualLastRow) stateCtx.actualLastRow = targetRowIndex;
+
+  return {
+    no_urut: finalNoUrut,
+    no_agenda: reqNoAgenda,
+    target_row: targetRowIndex,
+    drive_file_url: driveFileUrl
+  };
+}
+
+/**
  * Helper untuk response JSON
  */
 function createJsonResponse(data) {
@@ -1320,8 +1596,8 @@ function doGet(e) {
       } catch (e) { }
       return createJsonResponse({
         status: "success",
-        version: "3.13",
-        message: "Koneksi Google Apps Script SMA YWKA v3.13 Aktif & Siap!",
+        version: "3.14",
+        message: "Koneksi Google Apps Script SMA YWKA v3.14 Aktif & Siap!",
         timestamp: new Date().toISOString(),
         spreadsheetName: ss.getName()
       });
@@ -1339,6 +1615,10 @@ function doGet(e) {
     if (action === "sync_drive_files_to_sheet" || action === "sinkron_drive_ke_sheet" || action === "sync_drive") {
       const resSync = sinkronkanBerkasDriveKeSpreadsheet();
       return createJsonResponse(resSync);
+    }
+
+    if (action === "list_drive_masuk_files") {
+      return createJsonResponse(listDriveMasukFilesPayload(ss));
     }
 
     if (action === "auto_fix_masuk" || action === "relocate_misplaced" || action === "perbaiki_baris_masuk") {
@@ -1477,6 +1757,10 @@ function doPost(e) {
     if (action === "sync_drive_files_to_sheet" || action === "sinkron_drive_ke_sheet" || action === "sync_drive") {
       const resSync = sinkronkanBerkasDriveKeSpreadsheet();
       return createJsonResponse(resSync);
+    }
+
+    if (action === "list_drive_masuk_files") {
+      return createJsonResponse(listDriveMasukFilesPayload(ss));
     }
 
     if (action === "rapikan_agenda_keluar" || action === "auto_fix_keluar" || action === "perbaiki_baris_keluar") {
@@ -2194,11 +2478,7 @@ function doPost(e) {
         return createJsonResponse({ status: "error", message: "Sheet " + SHEET_SURAT_MASUK + " tidak ditemukan!" });
       }
 
-      const noAgendaStr = String(payload.no_agenda || "").trim();
-      const noUrutStr = String(payload.no_urut || "").trim();
-
       const curLastRow = sheet.getLastRow();
-
       // Bersihkan hanya baris liar yang benar-benar kosong seluruhnya tanpa No. Urut di bawah baris 302
       if (curLastRow > 302) {
         for (let r = curLastRow; r > 302; r--) {
@@ -2214,33 +2494,10 @@ function doPost(e) {
         }
       }
 
-      // Format Tanggal: DIJAMIN selalu DD/MM/YYYY (menggunakan /)
-      const tglSuratMasuk = formatToIndoDate(payload.tanggal_surat || "");
-      const tglDiterimaMasuk = formatToIndoDate(payload.tanggal_diterima || "");
-
-      // Kolom SURAT MASUK 2026:
-      // Kolom A (1): NO. URUT
-      // Kolom B (2): NO. AGENDA
-      // Kolom C (3): TGL SURAT
-      // Kolom D (4): TGL SURAT MASUK
-      // Kolom E (5): PRIHAL/ ISI RINGKASAN SURAT
-      // Kolom F (6): DARI (Dropdown Pilihan Instansi)
-      // Kolom G (7): KEPADA (SMA YWKA)
-      // Kolom H (8): KODE KLASIFIKASI
-      // Kolom I (9): KETERANGAN
-      // Kolom J (10): Lampiran Fisik
-
-      const reqNoUrut = noUrutStr;
-      const reqNoAgenda = noAgendaStr;
-      const reqPerihal = payload.perihal ? String(payload.perihal).trim() : "";
-
-      let targetRowIndex = -1;
-      let finalNoUrut = reqNoUrut;
-
       const actualLastRow = sheet.getLastRow();
       const endRowScan = Math.max(actualLastRow, 301);
       const totalScan = Math.max(endRowScan - 1, 1);
-      const rangeData = sheet.getRange(2, 1, totalScan, 10).getValues(); // Baris 2 adalah index 0
+      const rangeData = sheet.getRange(2, 1, totalScan, 10).getValues();
 
       let maxExistingUrut = 0;
       let lastFilledRow = 1;
@@ -2254,119 +2511,105 @@ function doPost(e) {
         }
       }
 
-      // 1.A. Cegah duplikasi: Cek apakah no_agenda yang sama persis sudah ada di Spreadsheet
-      if (reqNoAgenda && reqNoAgenda !== "-") {
-        for (let i = 0; i < rangeData.length; i++) {
-          const rowUrut = String(rangeData[i][0] || "").trim();
-          const rowAgenda = String(rangeData[i][1] || "").trim();
-          if (rowAgenda && rowAgenda.toLowerCase() === reqNoAgenda.toLowerCase()) {
-            targetRowIndex = i + 2;
-            finalNoUrut = rowUrut || finalNoUrut;
-            break;
-          }
-        }
-      }
+      const stateCtx = {
+        rangeData: rangeData,
+        maxExistingUrut: maxExistingUrut,
+        lastFilledRow: lastFilledRow,
+        actualLastRow: actualLastRow
+      };
 
-      // 1.B. Cari baris berdasarkan Nomor Urut yang diminta (Kolom A == reqNoUrut)
-      if (targetRowIndex < 0 && reqNoUrut) {
-        const reqNum = parseInt(reqNoUrut, 10);
-        for (let i = 0; i < rangeData.length; i++) {
-          const rowUrutStr = String(rangeData[i][0] || "").trim();
-          const rowNum = parseInt(rowUrutStr, 10);
-          const rowAgenda = String(rangeData[i][1] || "").trim();
-          const rowPerihal = String(rangeData[i][4] || "").trim();
-
-          if ((!isNaN(reqNum) && rowNum === reqNum) || rowUrutStr === reqNoUrut) {
-            if (!rowAgenda && !rowPerihal) {
-              targetRowIndex = i + 2;
-              finalNoUrut = rowUrutStr || reqNoUrut;
-            }
-            break;
-          }
-        }
-      }
-
-      // 1.C. Jika reqNoUrut belum ada di Kolom A (atau slot reqNoUrut sudah terisi surat lain),
-      // cari slot kosong yang tepat SETELAH baris terisi terakhir tanpa menimpa nomor urut milik baris lain
-      if (targetRowIndex < 0) {
-        const startSearchIdx = Math.max(0, lastFilledRow - 1);
-        for (let i = startSearchIdx; i < rangeData.length; i++) {
-          const rowUrut = String(rangeData[i][0] || "").trim();
-          const rowAgenda = String(rangeData[i][1] || "").trim();
-          const rowPerihal = String(rangeData[i][4] || "").trim();
-          if (!rowAgenda && !rowPerihal) {
-            if (!reqNoUrut || !rowUrut || rowUrut === reqNoUrut) {
-              targetRowIndex = i + 2;
-              finalNoUrut = rowUrut || reqNoUrut || String(maxExistingUrut + 1);
-              break;
-            }
-          }
-        }
-      }
-
-      // 1.D. Fallback aman: tambah baris baru tepat di bawah baris paling akhir dengan nomor berurutan
-      if (targetRowIndex < 0) {
-        targetRowIndex = Math.max(actualLastRow + 1, lastFilledRow + 1, 2);
-        if (!finalNoUrut || parseInt(finalNoUrut, 10) <= maxExistingUrut) {
-          finalNoUrut = String(Math.max(maxExistingUrut + 1, targetRowIndex - 1));
-        }
-      }
-
-      let driveFileUrl = "";
-      if (payload.fileBase64 && payload.fileName) {
-        const stdMasukName = formatStandardDriveFileNameGas(finalNoUrut || reqNoAgenda, payload.perihal || "", payload.fileName, payload.fileMime);
-        driveFileUrl = uploadFileToGoogleDrive(
-          payload.fileBase64,
-          stdMasukName,
-          payload.fileMime || "application/pdf",
-          "Surat Masuk 2026",
-          payload.old_drive_url || "",
-          reqNoAgenda && reqNoAgenda !== "-" ? reqNoAgenda : finalNoUrut
-        );
-        if (!driveFileUrl) {
-          return createJsonResponse({ status: "error", message: "Gagal mengunggah berkas ke Google Drive!" });
-        }
-      }
-
-      let lampiranVal = payload.lampiran || "Surat Masuk";
-      if (driveFileUrl) {
-        lampiranVal = driveFileUrl;
-      }
-
-      const rowData = [
-        sanitizeSheetCell(finalNoUrut),
-        sanitizeSheetCell(reqNoAgenda),
-        tglSuratMasuk,
-        tglDiterimaMasuk,
-        sanitizeSheetCell(reqPerihal),
-        sanitizeSheetCell(payload.dari || "CABANG DINAS WIL.VII"),
-        sanitizeSheetCell(payload.kepada || "SMA YWKA"),
-        sanitizeSheetCell(payload.kode_klasifikasi || ""),
-        sanitizeSheetCell(payload.keterangan || ""),
-        sanitizeSheetCell(lampiranVal)
-      ];
-
-      // Tulis tepat ke baris target; jika penulisan Spreadsheet gagal, rollback berkas Drive baru agar tidak jadi yatim
       try {
-        writeSuratMasukRowSafely(sheet, targetRowIndex, rowData, payload);
+        const resUpsert = upsertSingleSuratMasukRow(sheet, payload, stateCtx);
+        return createJsonResponse({
+          status: "success",
+          message: "Surat Masuk no. urut " + resUpsert.no_urut + " berhasil disimpan ke baris yang tepat (" + resUpsert.target_row + ") di Spreadsheet & Drive!",
+          no_urut: resUpsert.no_urut,
+          no_agenda: resUpsert.no_agenda,
+          target_row: resUpsert.target_row,
+          drive_file_url: resUpsert.drive_file_url
+        });
       } catch (sheetWriteErr) {
-        if (driveFileUrl) {
-          const newId = extractDriveFileId(driveFileUrl);
-          if (newId) safeTrashArchiveFileById(newId);
-        }
         return createJsonResponse({
           status: "error",
-          message: "Gagal menulis baris " + targetRowIndex + " ke Spreadsheet: " + (sheetWriteErr && sheetWriteErr.message ? sheetWriteErr.message : sheetWriteErr)
+          message: "Gagal menyimpan Surat Masuk ke Spreadsheet: " + (sheetWriteErr && sheetWriteErr.message ? sheetWriteErr.message : sheetWriteErr)
         });
       }
+    }
+
+    // ==========================================
+    // 5.B. IMPOR BATCH SURAT MASUK DARI FILE GOOGLE DRIVE YANG SUDAH ADA
+    // ==========================================
+    if (action === "import_drive_masuk_batch") {
+      const sheet = ss.getSheetByName(SHEET_SURAT_MASUK);
+      if (!sheet) {
+        return createJsonResponse({ status: "error", message: "Sheet " + SHEET_SURAT_MASUK + " tidak ditemukan!" });
+      }
+
+      const items = Array.isArray(payload.items) ? payload.items : [];
+      if (items.length === 0) {
+        return createJsonResponse({ status: "error", message: "Tidak ada daftar surat masuk dari Drive untuk diimpor!" });
+      }
+
+      const actualLastRow = sheet.getLastRow();
+      const endRowScan = Math.max(actualLastRow, 301);
+      const totalScan = Math.max(endRowScan - 1, 1);
+      const rangeData = sheet.getRange(2, 1, totalScan, 10).getValues();
+
+      let maxExistingUrut = 0;
+      let lastFilledRow = 1;
+      for (let i = 0; i < rangeData.length; i++) {
+        const uNum = parseInt(String(rangeData[i][0] || "").trim(), 10);
+        if (!isNaN(uNum) && uNum > maxExistingUrut) maxExistingUrut = uNum;
+        const rAg = String(rangeData[i][1] || "").trim();
+        const rPer = String(rangeData[i][4] || "").trim();
+        if (rAg || rPer) {
+          lastFilledRow = i + 2;
+        }
+      }
+
+      const stateCtx = {
+        rangeData: rangeData,
+        maxExistingUrut: maxExistingUrut,
+        lastFilledRow: lastFilledRow,
+        actualLastRow: actualLastRow
+      };
+
+      const results = [];
+      let importedCount = 0;
+      let failedCount = 0;
+
+      for (let idx = 0; idx < items.length; idx++) {
+        const item = items[idx] || {};
+        try {
+          const resUpsert = upsertSingleSuratMasukRow(sheet, item, stateCtx);
+          importedCount++;
+          results.push({
+            id: item.id || "",
+            success: true,
+            no_urut: resUpsert.no_urut,
+            no_agenda: resUpsert.no_agenda,
+            target_row: resUpsert.target_row,
+            drive_file_url: resUpsert.drive_file_url
+          });
+        } catch (errItem) {
+          failedCount++;
+          results.push({
+            id: item.id || "",
+            success: false,
+            error: errItem && errItem.message ? errItem.message : String(errItem)
+          });
+        }
+      }
+
+      SpreadsheetApp.flush();
 
       return createJsonResponse({
-        status: "success",
-        message: "Surat Masuk no. urut " + finalNoUrut + " berhasil disimpan ke baris yang tepat (" + targetRowIndex + ") di Spreadsheet & Drive!",
-        no_urut: finalNoUrut,
-        no_agenda: reqNoAgenda,
-        target_row: targetRowIndex,
-        drive_file_url: driveFileUrl
+        status: importedCount > 0 ? "success" : "error",
+        message: "Impor dari Google Drive selesai: " + importedCount + " surat masuk berhasil dicatat ke Spreadsheet & Website" +
+          (failedCount > 0 ? (", " + failedCount + " gagal.") : "!"),
+        imported_count: importedCount,
+        failed_count: failedCount,
+        results: results
       });
     }
 

@@ -24,7 +24,7 @@
   <!-- Font Awesome Icons -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   
-  <link rel="stylesheet" href="style.css?v=3.33">
+  <link rel="stylesheet" href="style.css?v=3.34">
 </head>
 <body>
   <!-- ================= PORTAL LOGIN RESMI SMAS YWKA ================= -->
@@ -523,6 +523,9 @@
                 </button>
                 <button type="button" class="btn btn-outline btn-sm" id="btnSyncDriveMasuk" title="Pindai Google Drive Surat Masuk dan pasangkan ke Spreadsheet">
                   <i class="fa-solid fa-arrows-rotate text-emerald"></i> Sinkron Berkas Drive
+                </button>
+                <button type="button" class="btn btn-warning btn-sm" id="btnImportDriveMasuk" title="Ambil file yang sudah ada di folder Drive Surat Masuk 2026 (baca isi PDF No. Agenda, Tgl Surat, Dari & Link) lalu tampilkan ke Spreadsheet & Website">
+                  <i class="fa-brands fa-google-drive"></i> Impor dari Drive
                 </button>
 
                 <button class="btn btn-emerald btn-sm" id="btnOpenModalMasukHeader" title="Catat Surat Masuk Baru">
@@ -2248,6 +2251,112 @@
     </div>
   </div>
 
+  <!-- ================= MODAL: IMPOR & SINKRON SURAT MASUK DARI GOOGLE DRIVE ================= -->
+  <div class="modal-backdrop" id="modalImportDriveMasuk">
+    <div class="modal-dialog modal-xl" style="max-width: 1180px;">
+      <div class="modal-header" style="background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%); border-bottom: 1px solid #fde68a;">
+        <div>
+          <h3 class="modal-title" style="color: #92400e;">
+            <i class="fa-brands fa-google-drive" style="color: #d97706;"></i> Impor &amp; Tampilkan File dari Google Drive (Surat Masuk 2026)
+          </h3>
+          <p class="modal-subtitle" style="color: #b45309; font-size: 12px; margin-top: 2px;">
+            Otomatis membaca file yang sudah ada di folder <strong>Surat Masuk 2026</strong>, mengekstrak No. Agenda &amp; Tanggal Surat dari isi PDF, lalu mencatat ke Spreadsheet &amp; Website dengan link Drive-nya.
+          </p>
+        </div>
+        <button class="modal-close-btn" id="btnCloseImportDriveMasuk" aria-label="Tutup"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="modal-body" style="max-height: 75vh; overflow-y: auto;">
+        <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px; margin-bottom: 12px;">
+          <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center;">
+            <button type="button" class="btn btn-outline btn-sm" id="btnRefreshImportDriveList">
+              <i class="fa-solid fa-arrows-rotate"></i> Muat Ulang Daftar Drive
+            </button>
+            <button type="button" class="btn btn-outline btn-sm" id="btnImportDriveRescanAll" title="Pindai ulang isi PDF semua file Drive untuk ekstrak No. Agenda, Tgl Surat & Pengirim">
+              <i class="fa-solid fa-magnifying-glass-chart text-primary"></i> Pindai Ulang PDF
+            </button>
+            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #334155; cursor: pointer;">
+              <input type="checkbox" id="chkImportDriveShowLinked">
+              Tampilkan juga file yang sudah ada di Spreadsheet
+            </label>
+          </div>
+          <div style="font-size: 12px; font-weight: 600; color: #0f172a;" id="importDriveSummaryText">
+            Siap memindai Google Drive...
+          </div>
+        </div>
+
+        <div class="batch-toolbar-row" style="margin-bottom: 12px;">
+          <div class="batch-toolbar-item">
+            <label style="font-size: 11px; font-weight: 700; color: #475569; margin-bottom: 4px; display: block;">Setel Pengirim (Dari) ke Semua:</label>
+            <div style="display: flex; gap: 4px;">
+              <select id="importDriveGlobalPengirim" class="form-control" style="font-size: 12px; padding: 4px 8px; height: 32px; max-width: 210px;">
+                <option value="CABANG DINAS WIL.VII">CABANG DINAS WIL.VII</option>
+                <option value="DINAS PENDIDIKAN PROVINSI JAWA BARAT">DINAS PENDIDIKAN PROVINSI JAWA BARAT</option>
+                <option value="YAYASAN WANITA KERETA API">YAYASAN WANITA KERETA API</option>
+                <option value="UNIVERSITAS / INSTITUT">UNIVERSITAS / INSTITUT</option>
+                <option value="LAIN-LAIN">LAIN-LAIN</option>
+                <option value="SMPN / SMPS">SMPN / SMPS</option>
+                <option value="INSTANSI PEMERINTAHAN WILAYAH">INSTANSI PEMERINTAHAN WILAYAH</option>
+                <option value="KEMENTRIAN PENDIDIKAN">KEMENTRIAN PENDIDIKAN</option>
+                <option value="LEMBAGA EKSTERNAL">LEMBAGA EKSTERNAL</option>
+                <option value="PEMERINTAH KOTA BANDUNG">PEMERINTAH KOTA BANDUNG</option>
+                <option value="PEMERINTAH PROVINSI JAWA BARAT">PEMERINTAH PROVINSI JAWA BARAT</option>
+                <option value="BBPMP Provinsi Jawa Barat">BBPMP Provinsi Jawa Barat</option>
+              </select>
+              <button type="button" class="btn btn-xs btn-outline" id="btnApplyImportDrivePengirim" title="Terapkan ke semua baris terpilih">Terapkan</button>
+            </div>
+          </div>
+          <div class="batch-toolbar-item">
+            <label style="font-size: 11px; font-weight: 700; color: #475569; margin-bottom: 4px; display: block;">Setel Tgl Masuk Sistem (Hari Ini):</label>
+            <div style="display: flex; gap: 4px;">
+              <input type="date" id="importDriveGlobalTglMasuk" class="form-control" style="font-size: 12px; padding: 4px 8px; height: 32px; width: 140px;">
+              <button type="button" class="btn btn-xs btn-outline" id="btnApplyImportDriveTglMasuk" title="Terapkan tanggal masuk ke semua baris">Terapkan</button>
+            </div>
+          </div>
+          <div class="batch-toolbar-item">
+            <label style="font-size: 11px; font-weight: 700; color: #475569; margin-bottom: 4px; display: block;">Keterangan / Disposisi:</label>
+            <div style="display: flex; gap: 4px;">
+              <input type="text" id="importDriveGlobalDisposisi" class="form-control" placeholder="Contoh: Kepala Sekolah" style="font-size: 12px; padding: 4px 8px; height: 32px; width: 140px;">
+              <button type="button" class="btn btn-xs btn-outline" id="btnApplyImportDriveDisposisi" title="Terapkan keterangan ke semua baris">Terapkan</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="table-responsive" style="border: 1px solid #e2e8f0; border-radius: 8px; max-height: 440px; overflow-y: auto;">
+          <table class="data-table" style="font-size: 12px;">
+            <thead>
+              <tr>
+                <th style="width: 36px; text-align: center;">
+                  <input type="checkbox" id="chkImportDriveSelectAll" checked title="Pilih / Batalkan Semua">
+                </th>
+                <th style="width: 82px; text-align: center;">No. Urut</th>
+                <th style="width: 170px;">No. Agenda / Surat Asal</th>
+                <th style="min-width: 210px;">Perihal &amp; Link Drive</th>
+                <th style="width: 175px;">Berasal (Dari)</th>
+                <th style="width: 125px;">Tgl Surat (PDF)</th>
+                <th style="width: 125px;">Tgl Masuk (Hari Ini)</th>
+                <th style="width: 120px;">Keterangan</th>
+                <th style="width: 100px; text-align: center;">Status</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyImportDriveMasuk">
+              <tr>
+                <td colspan="9" style="text-align: center; padding: 30px; color: #64748b;">
+                  Klik <strong>Impor dari Drive</strong> untuk memindai file di folder Google Drive Surat Masuk 2026.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="btnCancelImportDriveMasuk">Tutup</button>
+        <button type="button" class="btn btn-emerald" id="btnSubmitImportDriveMasuk" disabled>
+          <i class="fa-solid fa-floppy-disk"></i> Simpan &amp; Tampilkan ke Spreadsheet &amp; Website (<span id="importDriveSelectedCount">0</span>)
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- ================= MODAL: INTIP / CEK DOKUMEN PDF (SURAT MASUK & KELUAR) ================= -->
   <div class="modal-backdrop" id="modalPreviewBatchPdf">
     <div class="modal-dialog modal-xl" style="max-width: 95vw; height: 90vh; display: flex; flex-direction: column;">
@@ -2973,6 +3082,6 @@
   </script>
   <!-- pdf-lib: Untuk menyisipkan watermark ke berkas PDF Surat Masuk sebelum upload ke Drive -->
   <script src="pdf-lib.min.js"></script>
-  <script src="app.js?v=3.33"></script>
+  <script src="app.js?v=3.34"></script>
 </body>
 </html>

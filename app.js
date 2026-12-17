@@ -8,7 +8,7 @@
 // Pembersihan Cache Versi Baru Otomatis (Mencegah Stale Corrupted LocalStorage)
 (function () {
   try {
-    const CURRENT_VERSION = "3.31";
+    const CURRENT_VERSION = "3.34";
     const savedVersion = localStorage.getItem("sias_app_version");
     if (savedVersion !== CURRENT_VERSION) {
       localStorage.removeItem("cache_surat_masuk_2026");
@@ -77,6 +77,8 @@ let state = {
   batchEditKeluarItems: [],
   batchMasukItems: [],
   batchMasukMode: "new",
+  importDriveItems: [],
+  importDriveMeta: null,
   masukEmptySheetUruts: [],
   masukSheetUrutMap: {}
 };
@@ -3182,7 +3184,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName) 
 
   if (codeArea) {
     codeArea.value = scriptCode;
-    // Muat langsung dari google-apps-script.js tanpa cache agar selalu sinkron dengan versi terbaru v3.13
+    // Muat langsung dari google-apps-script.js tanpa cache agar selalu sinkron dengan versi terbaru v3.14
     fetch("google-apps-script.js?t=" + Date.now(), { cache: "no-store" })
       .then(res => res.text())
       .then(latestCode => {
@@ -3197,7 +3199,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName) 
   if (btnCopyScript) {
     btnCopyScript.addEventListener("click", async () => {
       let codeToCopy = (codeArea && codeArea.value) ? codeArea.value : scriptCode;
-      if (!codeToCopy.includes("VERSI 3.13")) {
+      if (!codeToCopy.includes("VERSI 3.14")) {
         try {
           const freshRes = await fetch("google-apps-script.js?t=" + Date.now(), { cache: "no-store" });
           const freshCode = await freshRes.text();
@@ -3208,7 +3210,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName) 
         } catch (e) { }
       }
       if (!codeToCopy.includes("VERSI 3.")) {
-        showToast("⚠️ Gagal memuat kode v3.13 terbaru (mode offline/file lokal). Silakan salin langsung dari file google-apps-script.js di folder proyek!", "warning");
+        showToast("⚠️ Gagal memuat kode v3.14 terbaru (mode offline/file lokal). Silakan salin langsung dari file google-apps-script.js di folder proyek!", "warning");
         return;
       }
       try {
@@ -4060,6 +4062,76 @@ function initEventListeners() {
   const btnBatchMasukRescanPdf = document.getElementById("btnBatchMasukRescanPdf");
   if (btnBatchMasukRescanPdf) {
     btnBatchMasukRescanPdf.addEventListener("click", rescanAllBatchMasukPdf);
+  }
+
+  // LISTENERS: IMPOR & SINKRON SURAT MASUK DARI GOOGLE DRIVE
+  const btnImportDriveMasuk = document.getElementById("btnImportDriveMasuk");
+  if (btnImportDriveMasuk) {
+    btnImportDriveMasuk.addEventListener("click", () => openImportDriveMasukModal());
+  }
+  const modalImportDrive = document.getElementById("modalImportDriveMasuk");
+  const btnCloseImportDrive = document.getElementById("btnCloseImportDriveMasuk");
+  const btnCancelImportDrive = document.getElementById("btnCancelImportDriveMasuk");
+  if (btnCloseImportDrive && modalImportDrive) {
+    btnCloseImportDrive.addEventListener("click", () => modalImportDrive.classList.remove("show"));
+  }
+  if (btnCancelImportDrive && modalImportDrive) {
+    btnCancelImportDrive.addEventListener("click", () => modalImportDrive.classList.remove("show"));
+  }
+  const btnRefreshImportDrive = document.getElementById("btnRefreshImportDriveList");
+  if (btnRefreshImportDrive) {
+    btnRefreshImportDrive.addEventListener("click", () => loadDriveMasukListForImport());
+  }
+  const btnImportDriveRescanAll = document.getElementById("btnImportDriveRescanAll");
+  if (btnImportDriveRescanAll) {
+    btnImportDriveRescanAll.addEventListener("click", () => scanAllImportDrivePdfs(true));
+  }
+  const chkImportDriveShowLinked = document.getElementById("chkImportDriveShowLinked");
+  if (chkImportDriveShowLinked) {
+    chkImportDriveShowLinked.addEventListener("change", () => rebuildImportDriveItemsFromMeta());
+  }
+  const chkImportDriveSelectAll = document.getElementById("chkImportDriveSelectAll");
+  if (chkImportDriveSelectAll) {
+    chkImportDriveSelectAll.addEventListener("change", () => {
+      const checked = chkImportDriveSelectAll.checked;
+      (state.importDriveItems || []).forEach(it => {
+        if (it.status !== "success") it.selected = checked;
+      });
+      renderImportDriveMasukList();
+    });
+  }
+  const btnApplyImportDrivePengirim = document.getElementById("btnApplyImportDrivePengirim");
+  if (btnApplyImportDrivePengirim) {
+    btnApplyImportDrivePengirim.addEventListener("click", () => {
+      const val = document.getElementById("importDriveGlobalPengirim")?.value;
+      if (!val) return;
+      (state.importDriveItems || []).forEach(it => { if (it.selected && it.status !== "success") it.dari = val; });
+      renderImportDriveMasukList();
+      showToast(`Pengirim "${val}" diterapkan ke baris terpilih.`, "success");
+    });
+  }
+  const btnApplyImportDriveTglMasuk = document.getElementById("btnApplyImportDriveTglMasuk");
+  if (btnApplyImportDriveTglMasuk) {
+    btnApplyImportDriveTglMasuk.addEventListener("click", () => {
+      const val = document.getElementById("importDriveGlobalTglMasuk")?.value;
+      if (!val) return;
+      (state.importDriveItems || []).forEach(it => { if (it.selected && it.status !== "success") it.tglTerima = val; });
+      renderImportDriveMasukList();
+      showToast(`Tanggal masuk ${formatDateIndo(val)} diterapkan ke baris terpilih.`, "success");
+    });
+  }
+  const btnApplyImportDriveDisposisi = document.getElementById("btnApplyImportDriveDisposisi");
+  if (btnApplyImportDriveDisposisi) {
+    btnApplyImportDriveDisposisi.addEventListener("click", () => {
+      const val = document.getElementById("importDriveGlobalDisposisi")?.value || "";
+      (state.importDriveItems || []).forEach(it => { if (it.selected && it.status !== "success") it.keterangan = val; });
+      renderImportDriveMasukList();
+      showToast(`Keterangan diterapkan ke baris terpilih.`, "success");
+    });
+  }
+  const btnSubmitImportDriveMasuk = document.getElementById("btnSubmitImportDriveMasuk");
+  if (btnSubmitImportDriveMasuk) {
+    btnSubmitImportDriveMasuk.addEventListener("click", executeImportDriveMasuk);
   }
 
   // Modal Intip/Cek PDF Batch Surat Masuk Listeners
@@ -8126,8 +8198,8 @@ function extractLetterInfoFromPdfText(text) {
     }
   }
 
-  // 4. Ekstrak Tanggal Surat (format Indonesia)
-  const tglMatch = text.match(/(?:bandung,?\s*)?(\d{1,2})\s+(januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|desember)\s+(\d{4})/i);
+  // 4. Ekstrak Tanggal Surat (format Indonesia & angka DD/MM/YYYY)
+  const tglMatch = text.match(/(?:bandung|jakarta|bogor|bekasi|cimahi|garut|tasikmalaya|sumedang|subang)?,?\s*(\d{1,2})\s+(januari|februari|maret|april|mei|juni|juli|agustus|september|oktober|november|desember)\s+(\d{4})/i);
   if (tglMatch) {
     const day = String(tglMatch[1]).padStart(2, '0');
     const monthNames = ["januari", "februari", "maret", "april", "mei", "juni", "juli", "agustus", "september", "oktober", "november", "desember"];
@@ -8136,6 +8208,16 @@ function extractLetterInfoFromPdfText(text) {
       const month = String(monthIdx).padStart(2, '0');
       const year = tglMatch[3];
       tglSurat = `${year}-${month}-${day}`;
+    }
+  } else {
+    const numDateMatch = text.match(/\b(\d{1,2})[\/-](\d{1,2})[\/-](20\d{2})\b/);
+    if (numDateMatch) {
+      const d = parseInt(numDateMatch[1], 10);
+      const m = parseInt(numDateMatch[2], 10);
+      const y = numDateMatch[3];
+      if (d >= 1 && d <= 31 && m >= 1 && m <= 12) {
+        tglSurat = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      }
     }
   }
 
@@ -8149,6 +8231,8 @@ function extractLetterInfoFromPdfText(text) {
     pengirim = "YAYASAN WANITA KERETA API";
   } else if (lower.includes("balai besar penjaminan mutu pendidikan") || lower.includes("bbpmp")) {
     pengirim = "BBPMP Provinsi Jawa Barat";
+  } else if (lower.includes("kementerian pendidikan") || lower.includes("kemendikdasmen") || lower.includes("kemdikbud") || lower.includes("kemendikbud")) {
+    pengirim = "KEMENTRIAN PENDIDIKAN";
   } else if (lower.includes("universitas") || lower.includes("institut") || lower.includes("polban") || lower.includes("itb") || lower.includes("upi")) {
     pengirim = "UNIVERSITAS / INSTITUT";
   } else if (lower.includes("smp ") || lower.includes("smpn") || lower.includes("mts")) {
@@ -8157,6 +8241,10 @@ function extractLetterInfoFromPdfText(text) {
     pengirim = "PEMERINTAH KOTA BANDUNG";
   } else if (lower.includes("pemerintah daerah provinsi jawa barat") || lower.includes("pemerintah provinsi jawa barat")) {
     pengirim = "PEMERINTAH PROVINSI JAWA BARAT";
+  } else if (lower.includes("polsek") || lower.includes("koramil") || lower.includes("kelurahan") || lower.includes("kecamatan") || lower.includes("puskesmas")) {
+    pengirim = "INSTANSI PEMERINTAHAN WILAYAH";
+  } else if (lower.includes("karang taruna") || lower.includes("bank ") || lower.includes("bjb") || lower.includes("komunitas") || lower.includes("lembaga")) {
+    pengirim = "LEMBAGA EKSTERNAL";
   }
 
   return { noSurat, noAgenda, kodeKlasifikasi, perihal, tglSurat, pengirim, kepada };
@@ -8164,17 +8252,15 @@ function extractLetterInfoFromPdfText(text) {
 window.extractLetterInfoFromPdfText = extractLetterInfoFromPdfText;
 
 /**
- * Pindai isi berkas PDF menggunakan PDF.js untuk mengekstrak teks halaman 1
+ * Helper bersama: Pindai ArrayBuffer PDF menggunakan PDF.js untuk mengekstrak teks halaman 1
  */
-async function scanPdfForLetterData(file) {
-  if (!window.pdfjsLib) return null;
+async function scanPdfArrayBufferForLetterData(arrayBuffer, debugName = "") {
+  if (!window.pdfjsLib || !arrayBuffer) return null;
   try {
-    const arrayBuffer = await file.arrayBuffer();
     const loadingTask = window.pdfjsLib.getDocument({ data: arrayBuffer });
     const pdf = await loadingTask.promise;
     if (!pdf || pdf.numPages === 0) return null;
 
-    // Baca halaman 1 (Kop & Nomor Surat selalu di halaman 1)
     const page = await pdf.getPage(1);
     const textContent = await page.getTextContent();
     const textItems = textContent.items.map(item => item.str);
@@ -8182,7 +8268,21 @@ async function scanPdfForLetterData(file) {
 
     return extractLetterInfoFromPdfText(fullText);
   } catch (err) {
-    console.warn("Gagal mengekstrak teks PDF:", file.name, err);
+    console.warn("Gagal mengekstrak teks PDF:", debugName, err);
+    return null;
+  }
+}
+
+/**
+ * Pindai isi berkas PDF menggunakan PDF.js untuk mengekstrak teks halaman 1
+ */
+async function scanPdfForLetterData(file) {
+  if (!window.pdfjsLib || !file) return null;
+  try {
+    const arrayBuffer = await file.arrayBuffer();
+    return await scanPdfArrayBufferForLetterData(arrayBuffer, file.name);
+  } catch (err) {
+    console.warn("Gagal membaca buffer PDF:", file.name, err);
     return null;
   }
 }
@@ -8547,8 +8647,20 @@ window.previewBatchMasukPdf = previewBatchMasukPdf;
 function applyPreviewBatchPdfNoAgenda() {
   const targetId = currentPreviewBatchItemId || (typeof window !== "undefined" && window.currentPreviewBatchItemId);
   if (!targetId) return;
-  const entry = state.batchMasukItems ? state.batchMasukItems.find(b => b.id === targetId) : null;
   const input = document.getElementById("previewBatchPdfNoAgendaInput");
+
+  if (currentPreviewType === "import_drive") {
+    const entry = (state.importDriveItems || []).find(b => b.id === targetId);
+    if (entry && input) {
+      entry.noAgenda = input.value.trim();
+      renderImportDriveMasukList();
+      showToast(`✅ No. Agenda / Asal diperbarui: "${entry.noAgenda}"`, "success");
+    }
+    closePreviewBatchPdfModal();
+    return;
+  }
+
+  const entry = state.batchMasukItems ? state.batchMasukItems.find(b => b.id === targetId) : null;
 
   if (entry && input) {
     entry.noAgenda = input.value.trim();
@@ -8983,6 +9095,515 @@ async function executeBatchUploadMasuk() {
   }
 }
 window.executeBatchUploadMasuk = executeBatchUploadMasuk;
+
+/**
+ * =========================================================================
+ * IMPOR & SINKRON SURAT MASUK DARI FILE GOOGLE DRIVE YANG SUDAH ADA
+ * =========================================================================
+ */
+
+function base64ToArrayBuffer(b64) {
+  const clean = String(b64 || "").replace(/\s+/g, "");
+  const binaryString = atob(clean);
+  const len = binaryString.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+async function openImportDriveMasukModal() {
+  const modal = document.getElementById("modalImportDriveMasuk");
+  if (!modal) return;
+
+  const todayIso = new Date().toISOString().split("T")[0];
+  const globalTgl = document.getElementById("importDriveGlobalTglMasuk");
+  if (globalTgl) globalTgl.value = todayIso;
+
+  modal.classList.add("show");
+  await loadDriveMasukListForImport();
+}
+window.openImportDriveMasukModal = openImportDriveMasukModal;
+
+async function loadDriveMasukListForImport() {
+  const tbody = document.getElementById("tbodyImportDriveMasuk");
+  const summaryEl = document.getElementById("importDriveSummaryText");
+  const btnSubmit = document.getElementById("btnSubmitImportDriveMasuk");
+
+  if (!state.appsScriptUrl) {
+    showToast("Web App URL Apps Script belum dikonfigurasi!", "warning");
+    return;
+  }
+
+  if (btnSubmit) btnSubmit.disabled = true;
+  if (summaryEl) summaryEl.textContent = "Memindai folder Google Drive Surat Masuk 2026...";
+  if (tbody) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="9" style="text-align: center; padding: 36px; color: #2563eb;">
+          <i class="fa-solid fa-spinner fa-spin" style="font-size: 24px; margin-bottom: 8px; display: block;"></i>
+          Mengambil daftar file dari folder Google Drive <strong>Surat Masuk 2026</strong>...
+        </td>
+      </tr>
+    `;
+  }
+
+  try {
+    const cleanUrl = getCleanAppsScriptUrl();
+    const res = await fetch(`${cleanUrl}?action=list_drive_masuk_files&t=${Date.now()}`, { redirect: "follow" });
+    const data = await res.json();
+
+    if (!data || data.status !== "success") {
+      throw new Error(data?.message || "Gagal membaca daftar file Google Drive (pastikan Apps Script sudah versi v3.14).");
+    }
+
+    state.importDriveMeta = data;
+    rebuildImportDriveItemsFromMeta();
+    await scanAllImportDrivePdfs(false);
+  } catch (err) {
+    console.error("Gagal muat daftar Drive:", err);
+    if (summaryEl) summaryEl.textContent = "Gagal memuat daftar Drive";
+    if (tbody) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="9" style="text-align: center; padding: 28px; color: #dc2626;">
+            <i class="fa-solid fa-circle-exclamation" style="font-size: 22px; margin-bottom: 6px; display: block;"></i>
+            ${escapeHtml(err.message || "Gagal memuat file dari Google Drive.")}
+          </td>
+        </tr>
+      `;
+    }
+    showToast(`⚠️ ${err.message || "Gagal memuat file Drive"}`, "error");
+  }
+}
+
+function rebuildImportDriveItemsFromMeta() {
+  const meta = state.importDriveMeta;
+  if (!meta || !Array.isArray(meta.files)) return;
+
+  const showLinked = Boolean(document.getElementById("chkImportDriveShowLinked")?.checked);
+  const todayIso = document.getElementById("importDriveGlobalTglMasuk")?.value || new Date().toISOString().split("T")[0];
+
+  const occupiedMap = meta.occupied_uruts || {};
+  const emptyQueue = Array.isArray(meta.empty_uruts) ? [...meta.empty_uruts].sort((a, b) => a - b) : [];
+  const usedUruts = new Set(Object.keys(occupiedMap).map(k => parseInt(k, 10)).filter(n => !isNaN(n)));
+  const maxSheetUrut = parseInt(meta.max_sheet_urut, 10) || 300;
+  let nextAppendUrut = Math.max(maxSheetUrut + 1, 302);
+
+  function allocateSlot(preferredStr) {
+    const prefNum = parseInt(preferredStr, 10);
+    // 1. Jika nomor di nama file sesuai dengan slot kosong yang memang ada di Sheet, pakai langsung!
+    if (!isNaN(prefNum) && prefNum > 0 && !usedUruts.has(prefNum)) {
+      const idxInEmpty = emptyQueue.indexOf(prefNum);
+      if (idxInEmpty !== -1) {
+        emptyQueue.splice(idxInEmpty, 1);
+        usedUruts.add(prefNum);
+        return { assigned: String(prefNum), note: "Cocok slot kosong #" + prefNum };
+      }
+      if (prefNum > maxSheetUrut) {
+        usedUruts.add(prefNum);
+        if (prefNum >= nextAppendUrut) nextAppendUrut = prefNum + 1;
+        return { assigned: String(prefNum), note: "Baris baru #" + prefNum };
+      }
+    }
+
+    // 2. Cari slot kosong terbaru (utamakan >= 300 terlebih dahulu agar tidak nyasar ke awal tahun)
+    const highEmptyIdx = emptyQueue.findIndex(n => n >= 300 && !usedUruts.has(n));
+    if (highEmptyIdx !== -1) {
+      const chosen = emptyQueue.splice(highEmptyIdx, 1)[0];
+      usedUruts.add(chosen);
+      return {
+        assigned: String(chosen),
+        note: preferredStr ? `File No.${preferredStr} → Slot #${chosen}` : `Slot kosong #${chosen}`
+      };
+    }
+
+    // 3. Fallback ke nomor berurutan baru di akhir tabel
+    while (usedUruts.has(nextAppendUrut)) nextAppendUrut++;
+    const chosen = nextAppendUrut++;
+    usedUruts.add(chosen);
+    return {
+      assigned: String(chosen),
+      note: preferredStr ? `File No.${preferredStr} → Baris #${chosen}` : `Baris baru #${chosen}`
+    };
+  }
+
+  const prevById = new Map((state.importDriveItems || []).map(it => [it.fileId, it]));
+  const filteredFiles = showLinked ? meta.files : meta.files.filter(f => !f.isLinkedInSheet);
+
+  state.importDriveItems = filteredFiles.map(f => {
+    const prev = prevById.get(f.fileId);
+    const parsedFromName = parseFileNameForSuratMasuk(f.fileName);
+
+    let assignedUrut = "";
+    let slotNote = "";
+    let allowOverwrite = false;
+
+    if (f.isLinkedInSheet && f.linkedSheetInfo) {
+      assignedUrut = f.linkedSheetInfo.noUrut || f.extractedNoUrut || "";
+      slotNote = `Sudah ada di Sheet (Baris ${f.linkedSheetInfo.row})`;
+      allowOverwrite = true;
+    } else if (prev && prev.noUrut) {
+      assignedUrut = prev.noUrut;
+      slotNote = prev.slotNote || "";
+    } else {
+      const alloc = allocateSlot(f.extractedNoUrut);
+      assignedUrut = alloc.assigned;
+      slotNote = alloc.note;
+    }
+
+    return {
+      id: "IDRV-" + f.fileId,
+      fileId: f.fileId,
+      fileName: f.fileName,
+      driveUrl: f.driveUrl,
+      mimeType: f.mimeType || "application/pdf",
+      sizeBytes: f.sizeBytes || 0,
+      modifiedDate: f.modifiedDate || "",
+      extractedNoUrut: f.extractedNoUrut || "",
+      slotNote: slotNote,
+      isLinkedInSheet: Boolean(f.isLinkedInSheet),
+      allowOverwrite: allowOverwrite,
+      selected: prev ? prev.selected : !f.isLinkedInSheet,
+      noUrut: assignedUrut,
+      noAgenda: prev ? prev.noAgenda : (parsedFromName.noAgenda || ""),
+      perihal: prev ? prev.perihal : (f.extractedPerihal || parsedFromName.perihal || f.fileName),
+      dari: prev ? prev.dari : (parsedFromName.pengirim || "LAIN-LAIN"),
+      tglSurat: prev ? prev.tglSurat : todayIso,
+      tglTerima: prev ? prev.tglTerima : todayIso,
+      keterangan: prev ? prev.keterangan : "",
+      isScanningPdf: false,
+      pdfScanned: prev ? prev.pdfScanned : false,
+      cachedBuffer: prev ? prev.cachedBuffer : null,
+      status: prev ? prev.status : (f.isLinkedInSheet ? "linked" : "ready"),
+      errorMsg: ""
+    };
+  });
+
+  renderImportDriveMasukList();
+}
+
+async function scanSingleImportDrivePdf(entry) {
+  if (!entry || entry.isScanningPdf) return;
+  const isPdf = (entry.mimeType && entry.mimeType.toLowerCase().includes("pdf")) ||
+    (entry.fileName && entry.fileName.toLowerCase().endsWith(".pdf"));
+  if (!isPdf) {
+    entry.pdfScanned = true;
+    return;
+  }
+
+  entry.isScanningPdf = true;
+  renderImportDriveMasukList();
+
+  try {
+    let buffer = entry.cachedBuffer;
+    if (!buffer) {
+      const cleanUrl = getCleanAppsScriptUrl();
+      const res = await fetch(`${cleanUrl}?action=get_drive_file_base64&file_id=${encodeURIComponent(entry.fileId)}`, { redirect: "follow" });
+      const json = await res.json();
+      if (json && json.status === "success" && json.base64) {
+        buffer = base64ToArrayBuffer(json.base64);
+        entry.cachedBuffer = buffer;
+      }
+    }
+
+    if (buffer) {
+      const info = await scanPdfArrayBufferForLetterData(buffer.slice(0), entry.fileName);
+      if (info) {
+        if (info.noSurat && !entry.noAgenda) {
+          entry.noAgenda = info.noSurat;
+        }
+        if (info.tglSurat) {
+          entry.tglSurat = info.tglSurat;
+        }
+        if (info.pengirim && (!entry.dari || entry.dari === "LAIN-LAIN")) {
+          entry.dari = info.pengirim;
+        }
+        if (info.perihal && (!entry.perihal || entry.perihal.length < 6)) {
+          entry.perihal = info.perihal;
+        }
+      }
+    }
+    entry.pdfScanned = true;
+  } catch (err) {
+    console.warn("Gagal scan PDF Drive:", entry.fileName, err);
+  } finally {
+    entry.isScanningPdf = false;
+    renderImportDriveMasukList();
+  }
+}
+
+async function scanAllImportDrivePdfs(forceRescan = false) {
+  const items = state.importDriveItems || [];
+  const targets = items.filter(it => (forceRescan || !it.pdfScanned) && it.status !== "success");
+  if (targets.length === 0) return;
+
+  // Jalankan bertahap (2 paralel) agar cepat namun tidak membebani Apps Script
+  const concurrency = 2;
+  let cursor = 0;
+  async function worker() {
+    while (cursor < targets.length) {
+      const idx = cursor++;
+      await scanSingleImportDrivePdf(targets[idx]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, () => worker()));
+}
+
+async function previewImportDrivePdf(itemId) {
+  const entry = (state.importDriveItems || []).find(b => b.id === itemId);
+  if (!entry) return;
+
+  currentPreviewBatchItemId = itemId;
+  currentPreviewType = "import_drive";
+  if (typeof window !== "undefined") {
+    window.currentPreviewBatchItemId = itemId;
+    window.currentPreviewType = "import_drive";
+  }
+
+  const modal = document.getElementById("modalPreviewBatchPdf");
+  const titleEl = document.getElementById("previewBatchPdfTitle");
+  const headerEl = document.getElementById("previewBatchPdfHeader");
+  const fileNameEl = document.getElementById("previewBatchPdfFileName");
+  const noAgendaInput = document.getElementById("previewBatchPdfNoAgendaInput");
+  const iframe = document.getElementById("previewBatchPdfIframe");
+  const openNewTabBtn = document.getElementById("btnPreviewPdfOpenNewTab");
+  const masukControls = document.getElementById("previewBatchPdfMasukControls");
+  const keluarControls = document.getElementById("previewBatchPdfKeluarControls");
+
+  if (titleEl) titleEl.innerHTML = `<i class="fa-solid fa-file-pdf text-danger"></i> Cek Dokumen Drive &amp; Verifikasi Nomor Surat Asal`;
+  if (headerEl) {
+    headerEl.style.background = "#fffbeb";
+    headerEl.style.borderBottom = "1px solid #fde68a";
+  }
+  if (masukControls) masukControls.style.display = "flex";
+  if (keluarControls) keluarControls.style.display = "none";
+  if (fileNameEl) fileNameEl.textContent = entry.fileName;
+  if (noAgendaInput) noAgendaInput.value = entry.noAgenda || "";
+
+  if (!entry.cachedBuffer && state.appsScriptUrl) {
+    showToast("⏳ Mengunduh pratinjau PDF dari Google Drive...", "info");
+    try {
+      const cleanUrl = getCleanAppsScriptUrl();
+      const res = await fetch(`${cleanUrl}?action=get_drive_file_base64&file_id=${encodeURIComponent(entry.fileId)}`, { redirect: "follow" });
+      const json = await res.json();
+      if (json && json.status === "success" && json.base64) {
+        entry.cachedBuffer = base64ToArrayBuffer(json.base64);
+      }
+    } catch (e) { }
+  }
+
+  if (currentPreviewBlobUrl) {
+    URL.revokeObjectURL(currentPreviewBlobUrl);
+    currentPreviewBlobUrl = null;
+  }
+
+  if (entry.cachedBuffer) {
+    const blob = new Blob([entry.cachedBuffer], { type: entry.mimeType || "application/pdf" });
+    currentPreviewBlobUrl = URL.createObjectURL(blob);
+    if (iframe) iframe.src = currentPreviewBlobUrl;
+    if (openNewTabBtn) openNewTabBtn.href = entry.driveUrl;
+  } else {
+    if (iframe) iframe.src = entry.driveUrl.replace("/view", "/preview");
+    if (openNewTabBtn) openNewTabBtn.href = entry.driveUrl;
+  }
+
+  if (modal) modal.classList.add("show");
+}
+window.previewImportDrivePdf = previewImportDrivePdf;
+
+function updateImportDriveField(itemId, field, value) {
+  const item = (state.importDriveItems || []).find(b => b.id === itemId);
+  if (item) {
+    item[field] = value;
+    if (field === "selected") {
+      renderImportDriveMasukList();
+    }
+  }
+}
+window.updateImportDriveField = updateImportDriveField;
+
+function renderImportDriveMasukList() {
+  const tbody = document.getElementById("tbodyImportDriveMasuk");
+  const summaryEl = document.getElementById("importDriveSummaryText");
+  const countEl = document.getElementById("importDriveSelectedCount");
+  const btnSubmit = document.getElementById("btnSubmitImportDriveMasuk");
+  if (!tbody) return;
+
+  const items = state.importDriveItems || [];
+  const meta = state.importDriveMeta;
+  const selectedReady = items.filter(it => it.selected && it.status !== "success").length;
+
+  if (countEl) countEl.textContent = selectedReady;
+  if (btnSubmit) btnSubmit.disabled = (selectedReady === 0);
+  if (summaryEl && meta) {
+    summaryEl.textContent = `${meta.total_unlinked || 0} file belum masuk Spreadsheet (dari ${meta.total_files || 0} file Drive)`;
+  }
+
+  if (items.length === 0) {
+    tbody.innerHTML = `
+      <tr>
+        <td colspan="9" style="text-align: center; padding: 36px; color: #059669;">
+          <i class="fa-solid fa-circle-check" style="font-size: 28px; margin-bottom: 8px; display: block;"></i>
+          Seluruh file di folder Google Drive <strong>Surat Masuk 2026</strong> sudah tercatat di Spreadsheet &amp; Website!
+        </td>
+      </tr>
+    `;
+    return;
+  }
+
+  let html = "";
+  items.forEach(entry => {
+    const pengirimOptions = PENGIRIM_MASUK_OPTIONS.map(opt => {
+      const sel = (entry.dari === opt) ? "selected" : "";
+      return `<option value="${escapeHtml(opt)}" ${sel}>${escapeHtml(opt)}</option>`;
+    }).join("");
+
+    let statusBadge = `<span class="badge" style="background:#ecfdf5; color:#059669; font-size:11px;">Siap Impor</span>`;
+    if (entry.isScanningPdf) {
+      statusBadge = `<span class="badge" style="background:#eff6ff; color:#2563eb; font-size:11px;"><i class="fa-solid fa-spinner fa-spin"></i> Scan PDF</span>`;
+    } else if (entry.status === "saving") {
+      statusBadge = `<span class="badge" style="background:#eff6ff; color:#2563eb; font-size:11px;"><i class="fa-solid fa-spinner fa-spin"></i> Simpan...</span>`;
+    } else if (entry.status === "success") {
+      statusBadge = `<span class="badge" style="background:#dcfce7; color:#166534; font-size:11px;"><i class="fa-solid fa-circle-check"></i> Tersimpan</span>`;
+    } else if (entry.status === "linked") {
+      statusBadge = `<span class="badge" style="background:#f1f5f9; color:#475569; font-size:11px;">Sudah Ada</span>`;
+    } else if (entry.status === "error") {
+      statusBadge = `<span class="badge" style="background:#fee2e2; color:#dc2626; font-size:11px;">Gagal</span>` +
+        (entry.errorMsg ? `<div style="font-size:10px; color:#dc2626; margin-top:2px;">${escapeHtml(entry.errorMsg)}</div>` : "");
+    }
+
+    html += `
+      <tr>
+        <td style="text-align: center;">
+          <input type="checkbox" ${entry.selected ? "checked" : ""} ${entry.status === "success" ? "disabled" : ""} onchange="updateImportDriveField('${entry.id}', 'selected', this.checked)">
+        </td>
+        <td style="text-align: center;">
+          <input type="number" class="batch-table-input stat-mono font-bold" style="width: 60px; text-align: center;" value="${escapeHtml(entry.noUrut || '')}" onchange="updateImportDriveField('${entry.id}', 'noUrut', this.value)">
+          ${entry.slotNote ? `<div style="font-size:10px; color:#64748b; margin-top:2px; line-height:1.1;">${escapeHtml(entry.slotNote)}</div>` : ""}
+        </td>
+        <td>
+          <input type="text" class="batch-table-input font-bold" value="${escapeHtml(entry.noAgenda || '')}" placeholder="No. Surat / Agenda..." onchange="updateImportDriveField('${entry.id}', 'noAgenda', this.value)" style="${entry.noAgenda ? 'color:#065f46; background:#f0fdf4; border-color:#86efac;' : 'border-color:#f59e0b; background:#fffbeb;'}">
+          <button type="button" class="btn btn-xs btn-outline" style="margin-top:4px; font-size:10px; padding:1px 6px; color:#2563eb;" onclick="previewImportDrivePdf('${entry.id}')">
+            <i class="fa-solid fa-eye"></i> Cek PDF
+          </button>
+        </td>
+        <td>
+          <textarea class="batch-table-input" rows="2" onchange="updateImportDriveField('${entry.id}', 'perihal', this.value)" style="min-height:46px; resize:vertical;">${escapeHtml(entry.perihal || '')}</textarea>
+          <div style="margin-top:3px; display:flex; align-items:center; gap:6px; font-size:10.5px;">
+            <a href="${escapeHtml(entry.driveUrl)}" target="_blank" rel="noopener noreferrer" style="color:#059669; font-weight:600; text-decoration:none;">
+              <i class="fa-brands fa-google-drive"></i> Link Drive Tersedia
+            </a>
+            <span style="color:#94a3b8;">(${formatFileSize(entry.sizeBytes || 0)})</span>
+          </div>
+        </td>
+        <td>
+          <select class="batch-table-input font-bold" onchange="updateImportDriveField('${entry.id}', 'dari', this.value)">
+            ${pengirimOptions}
+          </select>
+        </td>
+        <td>
+          <input type="date" class="batch-table-input" value="${escapeHtml(entry.tglSurat || '')}" onchange="updateImportDriveField('${entry.id}', 'tglSurat', this.value)">
+        </td>
+        <td>
+          <input type="date" class="batch-table-input" value="${escapeHtml(entry.tglTerima || '')}" onchange="updateImportDriveField('${entry.id}', 'tglTerima', this.value)">
+        </td>
+        <td>
+          <input type="text" class="batch-table-input" value="${escapeHtml(entry.keterangan || '')}" placeholder="Keterangan..." onchange="updateImportDriveField('${entry.id}', 'keterangan', this.value)">
+        </td>
+        <td style="text-align: center;">${statusBadge}</td>
+      </tr>
+    `;
+  });
+
+  tbody.innerHTML = html;
+}
+
+async function executeImportDriveMasuk() {
+  const itemsToImport = (state.importDriveItems || []).filter(it => it.selected && it.status !== "success");
+  if (itemsToImport.length === 0) {
+    showToast("Pilih minimal satu file Drive untuk dicatat ke Spreadsheet & Website!", "warning");
+    return;
+  }
+
+  const btnSubmit = document.getElementById("btnSubmitImportDriveMasuk");
+  const origHtml = btnSubmit ? btnSubmit.innerHTML : "";
+  if (btnSubmit) {
+    btnSubmit.disabled = true;
+    btnSubmit.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan (${itemsToImport.length})...`;
+  }
+
+  itemsToImport.forEach(it => { it.status = "saving"; it.errorMsg = ""; });
+  renderImportDriveMasukList();
+
+  const payloadItems = itemsToImport.map(it => ({
+    id: it.id,
+    no_urut: String(it.noUrut || "").trim(),
+    no_agenda: (it.noAgenda && it.noAgenda.trim()) ? it.noAgenda.trim() : "-",
+    tanggal_surat: formatDateIndo(it.tglSurat),
+    tanggal_diterima: formatDateIndo(it.tglTerima),
+    perihal: it.perihal || it.fileName,
+    dari: it.dari || "LAIN-LAIN",
+    kepada: "SMA YWKA",
+    kode_klasifikasi: "",
+    keterangan: it.keterangan || "",
+    existing_drive_url: it.driveUrl,
+    drive_url: it.driveUrl,
+    allow_overwrite: Boolean(it.allowOverwrite)
+  }));
+
+  const res = await postToAppsScript({
+    action: "import_drive_masuk_batch",
+    items: payloadItems
+  });
+
+  let successCount = 0;
+  let failCount = 0;
+
+  if (res && res.success) {
+    const resList = Array.isArray(res.data?.results) ? res.data.results : [];
+    const byId = new Map(resList.map(r => [r.id, r]));
+    itemsToImport.forEach(it => {
+      const r = byId.get(it.id);
+      if (!r || r.success) {
+        it.status = "success";
+        it.selected = false;
+        if (r && r.no_urut) it.noUrut = String(r.no_urut);
+        successCount++;
+      } else {
+        it.status = "error";
+        it.errorMsg = r.error || "Gagal disimpan";
+        failCount++;
+      }
+    });
+  } else {
+    itemsToImport.forEach(it => {
+      it.status = "error";
+      it.errorMsg = res?.message || "Gagal menghubungi Apps Script";
+    });
+    failCount = itemsToImport.length;
+  }
+
+  renderImportDriveMasukList();
+
+  if (btnSubmit) {
+    btnSubmit.disabled = false;
+    btnSubmit.innerHTML = origHtml;
+  }
+
+  if (successCount > 0) {
+    localStorage.removeItem("cache_surat_masuk_2026");
+    await loadDataFromSpreadsheet().catch(err => console.warn("Sync setelah impor Drive:", err));
+    filterSuratMasukData();
+    updateDashboardUI();
+    showToast(`✅ Berhasil menampilkan & mencatat ${successCount} surat masuk dari Google Drive ke Spreadsheet & Website!`, "success");
+  }
+  if (failCount > 0) {
+    showToast(`⚠️ ${failCount} item gagal disimpan: ${res?.message || "Periksa baris berwarna merah."}`, "error");
+  }
+}
+window.executeImportDriveMasuk = executeImportDriveMasuk;
 
 /**
  * =========================================================================

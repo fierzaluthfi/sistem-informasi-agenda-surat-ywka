@@ -1,5 +1,5 @@
 // Service Worker untuk Sistem Informasi Agenda Surat (SIAS) SMAS YWKA Bandung
-const CACHE_NAME = "sias-ywka-v3.33";
+const CACHE_NAME = "sias-ywka-v3.34";
 const STATIC_ASSETS = [
   "./",
   "./index.html",
