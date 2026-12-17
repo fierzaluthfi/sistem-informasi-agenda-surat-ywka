@@ -1,7 +1,7 @@
 /**
  * ===================================================================
  * GOOGLE APPS SCRIPT - SISTEM AGENDA SURAT SMA YWKA BANDUNG
- * VERSI 3.12 (PERBAIKAN PAYLOAD POST UNDUH BATCH ZIP, PENAMAAN FILE STANDAR NO. {NO} - {PERIHAL})
+ * VERSI 3.13 (PERBAIKAN BATCH UPLOAD SURAT MASUK, PENOMORAN PRESISI ANTI-LONCAT, DAN HAPUS ISI + DRIVE SATUAN/BATCH)
  * ===================================================================
  * 
  * PANDUAN CEPAT PERBAIKAN:
@@ -45,6 +45,106 @@ function getTargetSpreadsheet() {
   } catch (e) {
     throw new Error("Gagal membuka Spreadsheet SMA YWKA (ID: " + SPREADSHEET_ID + "): " + e.toString());
   }
+}
+
+/**
+ * Helper Keamanan: Cegah Formula Injection (CWE-1236) sebelum menulis sel teks ke Google Sheets
+ */
+function sanitizeSheetCell(val) {
+  if (val === undefined || val === null) return "";
+  if (typeof val !== "string") return val;
+  if (/^[=\+\-@\t\r]/.test(val)) {
+    return "'" + val;
+  }
+  return val;
+}
+
+/**
+ * Helper Keamanan: Pastikan berkas Drive berada di dalam folder arsip SMA YWKA (mencegah IDOR)
+ */
+function isFileInArchiveFolders(file) {
+  if (!file) return false;
+  const allowedIds = {};
+  if (FOLDER_DRIVE_ID) allowedIds[FOLDER_DRIVE_ID] = true;
+  if (FOLDER_SURAT_KELUAR_ID) allowedIds[FOLDER_SURAT_KELUAR_ID] = true;
+  if (FOLDER_SURAT_MASUK_ID) allowedIds[FOLDER_SURAT_MASUK_ID] = true;
+
+  try {
+    const parents = file.getParents();
+    while (parents.hasNext()) {
+      const p = parents.next();
+      const pid = p.getId();
+      if (allowedIds[pid]) return true;
+      try {
+        const grandParents = p.getParents();
+        while (grandParents.hasNext()) {
+          if (allowedIds[grandParents.next().getId()]) return true;
+        }
+      } catch (eGp) { }
+    }
+  } catch (e) {
+    return false;
+  }
+  return false;
+}
+
+/**
+ * Helper Keamanan: Buang berkas Drive ke Sampah hanya jika berada di folder arsip sekolah
+ */
+function safeTrashArchiveFileById(fileId) {
+  if (!fileId) return false;
+  try {
+    const f = DriveApp.getFileById(fileId);
+    if (!f || f.isTrashed()) return false;
+    if (!isFileInArchiveFolders(f)) {
+      Logger.log("Ditolak: Berkas " + fileId + " berada di luar folder arsip SMA YWKA.");
+      return false;
+    }
+    f.setTrashed(true);
+    return true;
+  } catch (e) {
+    Logger.log("Info trash drive file ID " + fileId + ": " + e.toString());
+    return false;
+  }
+}
+
+/**
+ * Helper Keamanan: Validasi MIME & ekstensi berkas upload agar tidak menyimpan HTML/SVG/Skrip berbahaya
+ */
+function isAllowedUploadFile(mimeType, fileName) {
+  const extMatch = String(fileName || "").trim().toLowerCase().match(/\.([a-z0-9]{1,8})$/);
+  const ext = extMatch ? extMatch[1] : "";
+  const allowedExts = {
+    pdf: true, jpg: true, jpeg: true, png: true, webp: true,
+    doc: true, docx: true, xls: true, xlsx: true, txt: true
+  };
+  const mime = String(mimeType || "").toLowerCase().split(";")[0].trim();
+  const allowedMimes = {
+    "application/pdf": true,
+    "image/jpeg": true,
+    "image/jpg": true,
+    "image/png": true,
+    "image/webp": true,
+    "application/msword": true,
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": true,
+    "application/vnd.ms-excel": true,
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": true,
+    "text/plain": true,
+    "application/octet-stream": true
+  };
+  if (ext && !allowedExts[ext]) return false;
+  if (mime && !allowedMimes[mime]) return false;
+  return Boolean(ext || mime);
+}
+
+/**
+ * Helper: Pola regex ketat untuk mencocokkan nama berkas duplikat berdasarkan nomor agenda
+ */
+function buildStrictAgendaFileRegex(agendaToken) {
+  const ag = String(agendaToken || "").trim();
+  if (!ag || ag === "-" || ag === "0") return null;
+  const escapedAg = ag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp("^(?:no\\.?\\s*|agenda\\s*)?" + escapedAg + "(?:\\s*-\\s*|\\s+|[_.])", "i");
 }
 
 /**
@@ -777,7 +877,7 @@ function autoRelocateMisplacedSuratKeluar(sheet) {
 }
 
 function perbaikiBarisSuratMasuk() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getTargetSpreadsheet();
   const sheet = ss.getSheetByName(SHEET_SURAT_MASUK);
   if (!sheet) {
     Logger.log("Sheet tidak ditemukan: " + SHEET_SURAT_MASUK);
@@ -808,13 +908,14 @@ function autoRelocateMisplacedSuratMasuk(sheet) {
   for (let i = values.length - 1; i >= 300; i--) {
     const curRow = i + 2; // Baris fisik di spreadsheet
     const rowNoUrut = String(values[i][0]).trim();
+    const rowNoUrutNum = parseInt(rowNoUrut, 10);
     const rowAgenda = String(values[i][1]).trim();
     const rowPerihal = String(values[i][4]).trim();
+    const rowLampiran = String(values[i][9]).trim();
 
-    // Jika baris bawah ini terisi agenda atau perihal (surat yang salah tempat)
-    if (rowAgenda || rowPerihal) {
-      let moved = false;
-      // 1. Cari baris template di atas (1..300 / baris 2..301) yang No. Urut-nya sama & masih kosong
+    // HANYA relokasi surat yang memang punya No. Urut <= 300 tetapi nyasar ke baris >= 302
+    // JANGAN pernah pindahkan surat No. Urut > 300 ke slot kosong di atas!
+    if ((rowAgenda || rowPerihal) && !isNaN(rowNoUrutNum) && rowNoUrutNum > 0 && rowNoUrutNum <= 300) {
       for (let j = 0; j < Math.min(300, values.length); j++) {
         const slotUrut = String(values[j][0]).trim();
         const slotAgenda = String(values[j][1]).trim();
@@ -824,13 +925,7 @@ function autoRelocateMisplacedSuratMasuk(sheet) {
           const properRow = j + 2;
           const dataToMove = values[i].slice();
 
-          sheet.getRange(properRow, 1, 1, dataToMove.length).setValues([dataToMove]);
-          sheet.getRange(properRow, 3).setNumberFormat("@").setValue(dataToMove[2]);
-          sheet.getRange(properRow, 4).setNumberFormat("@").setValue(dataToMove[3]);
-          try {
-            sheet.getRange(properRow, 1, 1, dataToMove.length).setBorder(true, true, true, true, true, true);
-          } catch (e) { }
-
+          writeSuratMasukRowSafely(sheet, properRow, dataToMove, {});
           values[j] = dataToMove;
           try {
             sheet.deleteRow(curRow);
@@ -838,43 +933,11 @@ function autoRelocateMisplacedSuratMasuk(sheet) {
             sheet.getRange(curRow, 1, 1, 10).clearContent();
           }
           relocatedCount++;
-          moved = true;
           break;
         }
       }
-
-      // 2. Jika tidak ada No. Urut yang sama persis, cari slot kosong pertama di atas
-      if (!moved) {
-        for (let j = 0; j < Math.min(300, values.length); j++) {
-          const slotUrut = String(values[j][0]).trim();
-          const slotAgenda = String(values[j][1]).trim();
-          const slotPerihal = String(values[j][4]).trim();
-
-          if (!slotAgenda && !slotPerihal) {
-            const properRow = j + 2;
-            const dataToMove = values[i].slice();
-            dataToMove[0] = slotUrut || dataToMove[0];
-
-            sheet.getRange(properRow, 1, 1, dataToMove.length).setValues([dataToMove]);
-            sheet.getRange(properRow, 3).setNumberFormat("@").setValue(dataToMove[2]);
-            sheet.getRange(properRow, 4).setNumberFormat("@").setValue(dataToMove[3]);
-            try {
-              sheet.getRange(properRow, 1, 1, dataToMove.length).setBorder(true, true, true, true, true, true);
-            } catch (e) { }
-
-            values[j] = dataToMove;
-            try {
-              sheet.deleteRow(curRow);
-            } catch (e) {
-              sheet.getRange(curRow, 1, 1, 10).clearContent();
-            }
-            relocatedCount++;
-            break;
-          }
-        }
-      }
-    } else {
-      // Hapus baris kosong di bawah baris 301
+    } else if (!rowNoUrut && !rowAgenda && !rowPerihal && !rowLampiran) {
+      // Hapus HANYA baris liar yang benar-benar kosong seluruhnya (tanpa No. Urut di Kolom A)
       try {
         sheet.deleteRow(curRow);
         deletedCount++;
@@ -882,7 +945,200 @@ function autoRelocateMisplacedSuratMasuk(sheet) {
     }
   }
 
-  return "Selesai! Berhasil memindahkan " + relocatedCount + " surat ke slot template yang benar dan merapikan " + deletedCount + " baris kosong di bawah.";
+  return "Selesai! Berhasil memindahkan " + relocatedCount + " surat ke slot template yang benar dan merapikan " + deletedCount + " baris kosong tanpa nomor urut di bawah.";
+}
+
+/**
+ * Helper: Menulis satu baris SURAT MASUK 2026 dengan aman terhadap aturan Data Validation Kolom F (DARI)
+ * dan format tanggal resmi dd/mm/yyyy.
+ */
+function writeSuratMasukRowSafely(sheet, targetRowIndex, rowData, payload) {
+  const safeRow = rowData.slice();
+  // Normalisasi Kolom F (indeks 5) terhadap Data Validation list bila ada di sel target
+  try {
+    const colFCell = sheet.getRange(targetRowIndex, 6);
+    const dv = colFCell.getDataValidation();
+    if (dv) {
+      const criteria = dv.getCriteriaType();
+      if (criteria === SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST) {
+        const args = dv.getCriteriaValues();
+        const allowedList = (args && Array.isArray(args[0])) ? args[0] : [];
+        const rawDari = String(safeRow[5] || "").trim().replace(/^'+/, "");
+        if (allowedList.length > 0) {
+          let matchedOpt = "";
+          for (let k = 0; k < allowedList.length; k++) {
+            const opt = String(allowedList[k] || "").trim();
+            if (opt.toLowerCase() === rawDari.toLowerCase()) {
+              matchedOpt = opt;
+              break;
+            }
+          }
+          if (matchedOpt) {
+            safeRow[5] = matchedOpt;
+          } else if (!dv.getAllowInvalid()) {
+            // Coba izinkan input atau gunakan LAIN-LAIN bila ada di daftar agar tidak membatalkan penulisan baris
+            try {
+              const relaxedDv = dv.copy().setAllowInvalid(true).build();
+              colFCell.setDataValidation(relaxedDv);
+            } catch (eDv) {
+              for (let k = 0; k < allowedList.length; k++) {
+                if (String(allowedList[k] || "").trim().toUpperCase() === "LAIN-LAIN") {
+                  safeRow[5] = allowedList[k];
+                  break;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  } catch (eValCheck) { }
+
+  try {
+    sheet.getRange(targetRowIndex, 1, 1, safeRow.length).setValues([safeRow]);
+  } catch (writeErr) {
+    // Fallback jika Data Validation Kolom F masih memblokir penulisan satu baris sekaligus
+    const msg = String(writeErr && writeErr.message ? writeErr.message : writeErr).toLowerCase();
+    if (msg.indexOf("validation") !== -1 || msg.indexOf("validasi") !== -1) {
+      try {
+        sheet.getRange(targetRowIndex, 6).clearDataValidations();
+      } catch (eClr) { }
+      sheet.getRange(targetRowIndex, 1, 1, safeRow.length).setValues([safeRow]);
+    } else {
+      throw writeErr;
+    }
+  }
+
+  const tglSuratRaw = (payload && payload.tanggal_surat) ? payload.tanggal_surat : safeRow[2];
+  const tglMasukRaw = (payload && payload.tanggal_diterima) ? payload.tanggal_diterima : safeRow[3];
+  const dObj1 = parseDateForSheet(tglSuratRaw);
+  const dObj2 = parseDateForSheet(tglMasukRaw);
+  if (dObj1 instanceof Date) {
+    sheet.getRange(targetRowIndex, 3).setValue(dObj1).setNumberFormat("dd/mm/yyyy");
+  } else if (safeRow[2]) {
+    sheet.getRange(targetRowIndex, 3).setValue(safeRow[2]);
+  }
+  if (dObj2 instanceof Date) {
+    sheet.getRange(targetRowIndex, 4).setValue(dObj2).setNumberFormat("dd/mm/yyyy");
+  } else if (safeRow[3]) {
+    sheet.getRange(targetRowIndex, 4).setValue(safeRow[3]);
+  }
+
+  try { repairDateCells(sheet, "masuk"); } catch (e) { }
+  try {
+    sheet.getRange(targetRowIndex, 1, 1, safeRow.length).setBorder(true, true, true, true, true, true);
+  } catch (e) { }
+  SpreadsheetApp.flush();
+}
+
+/**
+ * Helper: Kosongkan isi data surat masuk pada baris yang cocok (hanya B..J, TIDAK menghapus baris & TIDAK mengubah No. Urut Kolom A)
+ * serta membuang berkas Google Drive terkait ke Sampah.
+ */
+function clearSingleSuratMasukRow(sheet, item, sheetValues) {
+  const noAgendaStr = String((item && item.no_agenda) || "").trim();
+  const hasValidAgenda = Boolean(noAgendaStr && noAgendaStr !== "-");
+  const noUrutStr = String((item && item.no_urut) || "").trim();
+  const driveUrlParam = String((item && item.drive_url) || "").trim();
+  const deleteAllMatching = Boolean(item && item.delete_all_matching);
+  const rowIndex = parseInt(item && item.row_index, 10);
+
+  const lastRow = sheet.getLastRow();
+  const values = sheetValues || (lastRow >= 2 ? sheet.getRange(2, 1, lastRow - 1, 10).getValues() : []);
+  const matchedRows = [];
+  const seenRowMap = {};
+
+  function addMatch(r) {
+    if (r >= 2 && r <= lastRow && !seenRowMap[r]) {
+      seenRowMap[r] = true;
+      matchedRows.push(r);
+    }
+  }
+
+  // 1. Validasi row_index jika dikirim dan sesuai dengan baris di Spreadsheet
+  if (!isNaN(rowIndex) && rowIndex >= 2 && rowIndex <= lastRow) {
+    const idx = rowIndex - 2;
+    const checkUrut = String(values[idx][0] || "").trim();
+    const checkAgenda = String(values[idx][1] || "").trim();
+    const agendaOk = hasValidAgenda && checkAgenda.toLowerCase() === noAgendaStr.toLowerCase();
+    const urutOk = noUrutStr && checkUrut === noUrutStr;
+    if (agendaOk || (urutOk && (!hasValidAgenda || !checkAgenda || checkAgenda === "-"))) {
+      addMatch(rowIndex);
+    }
+  }
+
+  // 2. Scan berdasarkan No. Agenda (prioritas utama jika valid) atau No. Urut
+  if (matchedRows.length === 0 || deleteAllMatching) {
+    for (let i = 0; i < values.length; i++) {
+      const rNum = i + 2;
+      const rowUrut = String(values[i][0] || "").trim();
+      const rowAgenda = String(values[i][1] || "").trim();
+      const rowPerihal = String(values[i][4] || "").trim();
+
+      if (hasValidAgenda && rowAgenda && rowAgenda.toLowerCase() === noAgendaStr.toLowerCase()) {
+        // Jika no_urut juga diberikan dan tidak diminta hapus semua duplikat, utamakan yang no_urut sama
+        if (!deleteAllMatching && noUrutStr && rowUrut && rowUrut !== noUrutStr) {
+          continue;
+        }
+        addMatch(rNum);
+        if (!deleteAllMatching) break;
+      } else if (!hasValidAgenda && noUrutStr && rowUrut === noUrutStr && (rowAgenda || rowPerihal || String(values[i][9] || "").trim())) {
+        addMatch(rNum);
+        break;
+      }
+    }
+  }
+
+  // Fallback jika masih belum ketemu tetapi no_urut cocok persis
+  if (matchedRows.length === 0 && noUrutStr) {
+    for (let i = 0; i < values.length; i++) {
+      const rowUrut = String(values[i][0] || "").trim();
+      if (rowUrut === noUrutStr) {
+        addMatch(i + 2);
+        break;
+      }
+    }
+  }
+
+  let trashedDriveCount = 0;
+  const trashedIds = {};
+
+  // Buang file Drive dari payload.drive_url bila ada
+  if (driveUrlParam) {
+    const paramFileId = extractDriveFileId(driveUrlParam);
+    if (paramFileId && !trashedIds[paramFileId]) {
+      trashedIds[paramFileId] = true;
+      if (safeTrashArchiveFileById(paramFileId)) {
+        trashedDriveCount++;
+      }
+    }
+  }
+
+  for (let m = 0; m < matchedRows.length; m++) {
+    const targetRow = matchedRows[m];
+    const rowIdx = targetRow - 2;
+    const oldLampiran = String((values[rowIdx] && values[rowIdx][9]) || sheet.getRange(targetRow, 10).getValue() || "").trim();
+    if (oldLampiran) {
+      const oldId = extractDriveFileId(oldLampiran);
+      if (oldId && !trashedIds[oldId]) {
+        trashedIds[oldId] = true;
+        if (safeTrashArchiveFileById(oldId)) {
+          trashedDriveCount++;
+        }
+      }
+    }
+
+    // HANYA KOSONGKAN ISI DATA (Kolom B..J), JANGAN hapus baris fisik & JANGAN ubah Kolom A (NO. URUT)
+    sheet.getRange(targetRow, 2, 1, 9).setValues([["", "", "", "", "", "", "", "", ""]]);
+    if (values[rowIdx]) {
+      for (let c = 1; c <= 9; c++) values[rowIdx][c] = "";
+    }
+  }
+
+  return {
+    clearedRows: matchedRows,
+    trashedDriveCount: trashedDriveCount
+  };
 }
 
 /**
@@ -1039,8 +1295,23 @@ function formatToIndoDate(val) {
  * Handle HTTP GET Request
  */
 function doGet(e) {
+  const action = (e && e.parameter && e.parameter.action) || "ping";
+  const needsLock = (
+    action === "repair_dates" ||
+    action === "sync_drive_files_to_sheet" || action === "sinkron_drive_ke_sheet" || action === "sync_drive" ||
+    action === "auto_fix_masuk" || action === "relocate_misplaced" || action === "perbaiki_baris_masuk" ||
+    action === "clean_drive_duplicates" || action === "bersihkan_duplikat_drive" ||
+    action === "rapikan_agenda_keluar" || action === "auto_fix_keluar" || action === "perbaiki_baris_keluar" ||
+    action === "get_data"
+  );
+  let lock = null;
+  if (needsLock) {
+    lock = LockService.getScriptLock();
+    if (!lock.tryLock(15000)) {
+      return createJsonResponse({ status: "error", message: "Server sedang sibuk memproses permintaan lain. Silakan coba lagi sebentar." });
+    }
+  }
   try {
-    const action = (e && e.parameter && e.parameter.action) || "ping";
     const ss = getTargetSpreadsheet();
 
     if (action === "ping" || action === "repair_dates") {
@@ -1049,8 +1320,8 @@ function doGet(e) {
       } catch (e) { }
       return createJsonResponse({
         status: "success",
-        version: "3.12",
-        message: "Koneksi Google Apps Script SMA YWKA v3.12 Aktif & Siap!",
+        version: "3.13",
+        message: "Koneksi Google Apps Script SMA YWKA v3.13 Aktif & Siap!",
         timestamp: new Date().toISOString(),
         spreadsheetName: ss.getName()
       });
@@ -1132,11 +1403,6 @@ function doGet(e) {
       });
     }
 
-    if (action === "sync_drive_files_to_sheet" || action === "sinkron_drive_ke_sheet" || action === "sync_drive") {
-      const resSync = sinkronkanBerkasDriveKeSpreadsheet();
-      return createJsonResponse(resSync);
-    }
-
     if (action === "rapikan_agenda_keluar" || action === "auto_fix_keluar" || action === "perbaiki_baris_keluar") {
       const msg = rapikanNomorAgendaKeluar();
       return createJsonResponse({
@@ -1154,6 +1420,10 @@ function doGet(e) {
   } catch (err) {
     return ContentService.createTextOutput(JSON.stringify({ status: "error", message: err.toString() }))
       .setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    if (lock) {
+      try { lock.releaseLock(); } catch (eLock) { }
+    }
   }
 }
 
@@ -1161,6 +1431,13 @@ function doGet(e) {
  * Handle HTTP POST Request (Simpan, Edit, Hapus baris surat + Upload file ke Google Drive)
  */
 function doPost(e) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) {
+    return createJsonResponse({
+      status: "error",
+      message: "Server sedang memproses permintaan pengguna lain. Silakan coba lagi dalam beberapa detik."
+    });
+  }
   try {
     let payload = {};
     if (e && e.postData && e.postData.contents) {
@@ -1369,18 +1646,18 @@ function doPost(e) {
         const rowData = [
           existingNoUrut,
           isChecked,
-          kodePrefix,
-          noAgendaStr,
+          sanitizeSheetCell(kodePrefix),
+          sanitizeSheetCell(noAgendaStr),
           "/SMA YWKA TU/ ",
-          bulanRomawi,
-          tahunSuffix,
+          sanitizeSheetCell(bulanRomawi),
+          sanitizeSheetCell(tahunSuffix),
           tglSurat,
-          perihal,
-          dari,
-          kepada,
-          petugas,
-          keterangan,
-          finalLampiran
+          sanitizeSheetCell(perihal),
+          sanitizeSheetCell(dari),
+          sanitizeSheetCell(kepada),
+          sanitizeSheetCell(petugas),
+          sanitizeSheetCell(keterangan),
+          sanitizeSheetCell(finalLampiran)
         ];
 
         sheet.getRange(targetRowIndex, 1, 1, rowData.length).setValues([rowData]);
@@ -1416,18 +1693,18 @@ function doPost(e) {
         const rowData = [
           newNoUrut,
           isChecked,
-          kodePrefix,
-          noAgendaStr,
+          sanitizeSheetCell(kodePrefix),
+          sanitizeSheetCell(noAgendaStr),
           "/SMA YWKA TU/ ",
-          bulanRomawi,
-          tahunSuffix,
+          sanitizeSheetCell(bulanRomawi),
+          sanitizeSheetCell(tahunSuffix),
           tglSurat,
-          perihal,
-          dari,
-          kepada,
-          petugas,
-          keterangan,
-          finalLampiran
+          sanitizeSheetCell(perihal),
+          sanitizeSheetCell(dari),
+          sanitizeSheetCell(kepada),
+          sanitizeSheetCell(petugas),
+          sanitizeSheetCell(keterangan),
+          sanitizeSheetCell(finalLampiran)
         ];
 
         sheet.getRange(targetRowIndex, 1, 1, rowData.length).setValues([rowData]);
@@ -1540,15 +1817,7 @@ function doPost(e) {
 
       let driveFileUrl = "";
       if (payload.fileBase64 && payload.fileName) {
-        // TAHAP 1: Hapus link di Spreadsheet terlebih dahulu
-        if (targetRowIndex > 0 && (existingLampiran || oldDriveUrl)) {
-          sheet.getRange(targetRowIndex, 14).setValue("");
-          sheet.getRange(targetRowIndex, 2).setValue(false);
-          SpreadsheetApp.flush();
-          Logger.log("✅ Tahap 1: Link drive lama di Surat Keluar agenda " + oldAgendaStr + " telah dikosongkan saat edit.");
-        }
-
-        // TAHAP 2 & 3: Hapus duplikat di Drive lalu unggah berkas baru
+        // Unggah berkas baru terlebih dahulu sebelum mengubah/menghapus link di Sheet agar tidak terjadi kehilangan data bila gagal
         const stdEditKeluarName = formatStandardDriveFileNameGas(
           newAgendaStr || oldAgendaStr,
           payload.perihal || (targetRowIndex > 0 ? String(sheet.getRange(targetRowIndex, 9).getValue() || "") : ""),
@@ -1564,8 +1833,11 @@ function doPost(e) {
           newAgendaStr,
           oldAgendaStr
         );
+        if (!driveFileUrl) {
+          return createJsonResponse({ status: "error", message: "Gagal mengunggah berkas pengganti ke Google Drive; data lama tetap dipertahankan." });
+        }
       } else if (payload.clear_drive_files === true || payload.clear_drive_files === "true") {
-        // SKEMA BERSIH: Kosongkan link di Spreadsheet & buang berkas di Drive ke Sampah
+        // SKEMA BERSIH: Kosongkan link di Spreadsheet & buang berkas di Drive ke Sampah (dengan validasi folder arsip)
         if (targetRowIndex > 0) {
           sheet.getRange(targetRowIndex, 14).setValue("");
           sheet.getRange(targetRowIndex, 2).setValue(false);
@@ -1573,10 +1845,7 @@ function doPost(e) {
         }
         const fileId = extractDriveFileId(oldDriveUrl);
         if (fileId) {
-          try {
-            const oldFile = DriveApp.getFileById(fileId);
-            if (oldFile && !oldFile.isTrashed()) oldFile.setTrashed(true);
-          } catch (eTrash) { }
+          safeTrashArchiveFileById(fileId);
         }
         existingLampiran = "";
       }
@@ -1599,18 +1868,18 @@ function doPost(e) {
         const rowData = [
           existingNoUrut,
           isChecked,
-          kodePrefix,
-          newAgendaStr,
+          sanitizeSheetCell(kodePrefix),
+          sanitizeSheetCell(newAgendaStr),
           "/SMA YWKA TU/ ",
-          bulanRomawi,
-          tahunSuffix,
+          sanitizeSheetCell(bulanRomawi),
+          sanitizeSheetCell(tahunSuffix),
           tglSurat,
-          payload.perihal || "",
-          payload.dari || "Syarif Hasanudin, S.Pd., Gr., M.M.",
-          payload.kepada || "",
-          payload.petugas || "",
-          payload.keterangan || "",
-          finalLampiran
+          sanitizeSheetCell(payload.perihal || ""),
+          sanitizeSheetCell(payload.dari || "Syarif Hasanudin, S.Pd., Gr., M.M."),
+          sanitizeSheetCell(payload.kepada || ""),
+          sanitizeSheetCell(payload.petugas || ""),
+          sanitizeSheetCell(payload.keterangan || ""),
+          sanitizeSheetCell(finalLampiran)
         ];
 
         sheet.getRange(targetRowIndex, 1, 1, rowData.length).setValues([rowData]);
@@ -1699,18 +1968,18 @@ function doPost(e) {
           // Kolom C (Index 2): Kode Klasifikasi
           if (item.kode_klasifikasi !== undefined && item.kode_klasifikasi !== null && item.kode_klasifikasi !== "" && item.kode_klasifikasi !== "keep") {
             const rawKode = String(item.kode_klasifikasi).trim();
-            allValues[targetIdx][2] = rawKode.endsWith("/") ? rawKode : rawKode + "/";
+            allValues[targetIdx][2] = sanitizeSheetCell(rawKode.endsWith("/") ? rawKode : rawKode + "/");
           }
 
           // Kolom F (Index 5): Bulan Romawi
           if (item.bulan_romawi) {
-            allValues[targetIdx][5] = item.bulan_romawi;
+            allValues[targetIdx][5] = sanitizeSheetCell(item.bulan_romawi);
           }
 
           // Kolom G (Index 6): Tahun
           if (item.tahun) {
             const thnStr = String(item.tahun).trim().replace("/", "");
-            allValues[targetIdx][6] = "/" + thnStr;
+            allValues[targetIdx][6] = sanitizeSheetCell("/" + thnStr);
           }
 
           // Kolom H (Index 7): Tanggal Surat
@@ -1723,25 +1992,25 @@ function doPost(e) {
 
           // Kolom J (Index 9): Dari
           if (item.dari !== undefined && item.dari !== null && item.dari !== "" && item.dari !== "keep") {
-            allValues[targetIdx][9] = item.dari;
+            allValues[targetIdx][9] = sanitizeSheetCell(item.dari);
           }
 
           // Kolom K (Index 10): Kepada
           if (item.kepada !== undefined && item.kepada !== null && item.kepada !== "" && item.kepada !== "keep") {
-            allValues[targetIdx][10] = item.kepada;
+            allValues[targetIdx][10] = sanitizeSheetCell(item.kepada);
           }
 
           // Kolom L (Index 11): Petugas
           if (item.petugas !== undefined && item.petugas !== null && item.petugas !== "" && item.petugas !== "keep") {
-            allValues[targetIdx][11] = item.petugas;
+            allValues[targetIdx][11] = sanitizeSheetCell(item.petugas);
           }
 
           // Kolom M (Index 12): Keterangan
           if (item.keterangan !== undefined && item.keterangan !== null && item.keterangan !== "keep") {
-            allValues[targetIdx][12] = item.keterangan;
+            allValues[targetIdx][12] = sanitizeSheetCell(item.keterangan);
           }
 
-          // Kolom B (Index 1) & Kolom N (Index 13): Berkas Drive (Skema Bersih: Hapus Link Spreadsheet Dulu -> Hapus File & Duplikat Drive)
+          // Kolom B (Index 1) & Kolom N (Index 13): Berkas Drive
           if (item.clear_drive_files === true || item.clear_drive_files === "true") {
             const currentDriveCell = String(allValues[targetIdx][13] || "").trim();
             const fileUrlToTrash = item.old_drive_url || currentDriveCell;
@@ -1750,34 +2019,23 @@ function doPost(e) {
             allValues[targetIdx][13] = "";
             allValues[targetIdx][1] = false;
 
-            // 2. Buang berkas lama ke Sampah berdasarkan ID
+            // 2. Buang berkas lama ke Sampah (validasi folder arsip)
             const fileId = extractDriveFileId(fileUrlToTrash);
             if (fileId) {
-              try {
-                const oldFile = DriveApp.getFileById(fileId);
-                if (oldFile && !oldFile.isTrashed()) {
-                  Logger.log("Batch edit: membuang berkas Drive ke Sampah (by ID): " + fileId);
-                  oldFile.setTrashed(true);
-                }
-              } catch (eTrash) {
-                Logger.log("Info trash batch drive file ID " + fileId + ": " + eTrash.toString());
-              }
+              safeTrashArchiveFileById(fileId);
             }
 
-            // 3. Bersihkan juga duplikat berkas di folder Surat Keluar berdasarkan nomor agenda
+            // 3. Bersihkan juga duplikat berkas di folder Surat Keluar dengan pencocokan awalan nomor agenda yang ketat
             try {
-              if (FOLDER_SURAT_KELUAR_ID && targetAgenda && targetAgenda !== "-" && targetAgenda !== "0") {
-                const targetFolderKeluar = DriveApp.getFolderById(FOLDER_SURAT_KELUAR_ID);
-                if (targetFolderKeluar) {
-                  const escapedAg = targetAgenda.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                  const agRegex = new RegExp("(?:^|[^0-9])(?:no\\.?\\s*|agenda\\s*)?" + escapedAg + "(?![0-9a-zA-Z])", "i");
-                  const fIter = targetFolderKeluar.getFiles();
-                  while (fIter.hasNext()) {
-                    const f = fIter.next();
-                    if (!f.isTrashed() && agRegex.test(f.getName())) {
-                      Logger.log("Batch edit: membuang duplikat berkas Drive: " + f.getName());
-                      f.setTrashed(true);
-                    }
+              const targetFolderKeluar = getSuratKeluarFolder();
+              const agRegex = buildStrictAgendaFileRegex(targetAgenda);
+              if (targetFolderKeluar && agRegex) {
+                const fIter = targetFolderKeluar.getFiles();
+                while (fIter.hasNext()) {
+                  const f = fIter.next();
+                  if (!f.isTrashed() && agRegex.test(f.getName())) {
+                    Logger.log("Batch edit: membuang duplikat berkas Drive: " + f.getName());
+                    f.setTrashed(true);
                   }
                 }
               }
@@ -1839,19 +2097,7 @@ function doPost(e) {
 
       const oldDriveUrl = payload.old_drive_url || existingLampiran;
 
-      // ===================================================================
-      // TAHAP 1: HAPUS DULU LINK DRIVE DI SPREADSHEET (SURAT KELUAR)
-      // ===================================================================
-      if (foundRow > 0 && (existingLampiran || oldDriveUrl)) {
-        sheet.getRange(foundRow, 14).setValue(""); // Kosongkan tautan di Kolom N (14)
-        sheet.getRange(foundRow, 2).setValue(false); // Uncheck checklist di Kolom B (2)
-        SpreadsheetApp.flush();
-        Logger.log("✅ Tahap 1: Link drive lama di Surat Keluar agenda " + noAgendaStr + " telah dikosongkan dari Spreadsheet.");
-      }
-
-      // ===================================================================
-      // TAHAP 2 & 3: HAPUS DUPLIKAT DI DRIVE LALU UNGGAH BERKAS BARU
-      // ===================================================================
+      // TAHAP 1: Unggah berkas baru terlebih dahulu agar berkas & link lama tidak hilang jika upload gagal
       const rowPerihalKeluar = foundRow > 0 ? String(sheet.getRange(foundRow, 9).getValue() || "").trim() : (payload.perihal || "");
       const stdLampKeluarName = formatStandardDriveFileNameGas(noAgendaStr, rowPerihalKeluar, payload.fileName, payload.fileMime);
       const driveUrl = uploadFileToGoogleDrive(
@@ -1864,17 +2110,15 @@ function doPost(e) {
       );
 
       if (!driveUrl) {
-        return createJsonResponse({ status: "error", message: "Gagal mengunggah berkas ke Google Drive!" });
+        return createJsonResponse({ status: "error", message: "Gagal mengunggah berkas ke Google Drive! Tautan lama tetap dipertahankan." });
       }
 
-      // ===================================================================
-      // TAHAP 4: SIMPAN TAUTAN BERKAS BARU KE SPREADSHEET
-      // ===================================================================
+      // TAHAP 2: Simpan tautan berkas baru ke Spreadsheet
       if (foundRow > 0) {
         sheet.getRange(foundRow, 2).setValue(true);
-        sheet.getRange(foundRow, 14).setValue(driveUrl);
+        sheet.getRange(foundRow, 14).setValue(sanitizeSheetCell(driveUrl));
         SpreadsheetApp.flush();
-        Logger.log("✅ Tahap 4: Tautan berkas Drive baru berhasil disimpan ke Spreadsheet Surat Keluar.");
+        Logger.log("✅ Tautan berkas Drive baru berhasil disimpan ke Spreadsheet Surat Keluar.");
       }
 
       return createJsonResponse({
@@ -1904,8 +2148,12 @@ function doPost(e) {
       let foundRow = -1;
       const rowIndex = parseInt(payload.row_index, 10);
       if (!isNaN(rowIndex) && rowIndex >= 4 && rowIndex <= lastRow) {
-        foundRow = rowIndex;
-      } else if (lastRow >= 4) {
+        const checkCell = String(sheet.getRange(rowIndex, 4).getValue()).trim();
+        if (checkCell === noAgendaStr) {
+          foundRow = rowIndex;
+        }
+      }
+      if (foundRow < 0 && lastRow >= 4) {
         const agendaColValues = sheet.getRange(4, 4, lastRow - 3, 1).getValues();
         for (let i = 0; i < agendaColValues.length; i++) {
           if (String(agendaColValues[i][0]).trim() === noAgendaStr) {
@@ -1916,15 +2164,12 @@ function doPost(e) {
       }
 
       if (foundRow > 0) {
-        // Hapus file terlampir di Google Drive jika ada
+        // Hapus file terlampir di Google Drive jika berada di folder arsip sekolah
         const oldLampiran = String(sheet.getRange(foundRow, 14).getValue()).trim();
         if (oldLampiran) {
           const oldId = extractDriveFileId(oldLampiran);
           if (oldId) {
-            try {
-              const oldFile = DriveApp.getFileById(oldId);
-              if (oldFile && !oldFile.isTrashed()) oldFile.setTrashed(true);
-            } catch (e) { }
+            safeTrashArchiveFileById(oldId);
           }
         }
         sheet.getRange(foundRow, 2).setValue(false); // Uncheck
@@ -1952,28 +2197,16 @@ function doPost(e) {
       const noAgendaStr = String(payload.no_agenda || "").trim();
       const noUrutStr = String(payload.no_urut || "").trim();
 
-      let driveFileUrl = "";
-      if (payload.fileBase64 && payload.fileName) {
-        const stdMasukName = formatStandardDriveFileNameGas(noUrutStr || noAgendaStr, payload.perihal || "", payload.fileName, payload.fileMime);
-        driveFileUrl = uploadFileToGoogleDrive(
-          payload.fileBase64,
-          stdMasukName,
-          payload.fileMime || "application/pdf",
-          "Surat Masuk 2026",
-          payload.old_drive_url || "",
-          noAgendaStr || noUrutStr
-        );
-      }
-
       const curLastRow = sheet.getLastRow();
 
-      // Bersihkan baris salah yang ter-append di bawah baris 302 template (misal baris 301/303 yang ter-append ke paling bawah)
+      // Bersihkan hanya baris liar yang benar-benar kosong seluruhnya tanpa No. Urut di bawah baris 302
       if (curLastRow > 302) {
         for (let r = curLastRow; r > 302; r--) {
           const checkColA = String(sheet.getRange(r, 1).getValue()).trim();
           const checkColB = String(sheet.getRange(r, 2).getValue()).trim();
-          // Jika baris di bawah 302 terisi data append yang salah (misal no urut di col B atau Col A kosong)
-          if (!checkColA || checkColB === "210" || checkColB.includes("/")) {
+          const checkColE = String(sheet.getRange(r, 5).getValue()).trim();
+          const checkColJ = String(sheet.getRange(r, 10).getValue()).trim();
+          if (!checkColA && (!checkColB || checkColB === "210") && !checkColE && !checkColJ) {
             try {
               sheet.deleteRow(r);
             } catch (e) { }
@@ -1985,13 +2218,8 @@ function doPost(e) {
       const tglSuratMasuk = formatToIndoDate(payload.tanggal_surat || "");
       const tglDiterimaMasuk = formatToIndoDate(payload.tanggal_diterima || "");
 
-      let lampiranVal = payload.lampiran || "Surat Masuk";
-      if (driveFileUrl) {
-        lampiranVal = driveFileUrl;
-      }
-
       // Kolom SURAT MASUK 2026:
-      // Kolom A (1): NO. URUT (1 s/d 300)
+      // Kolom A (1): NO. URUT
       // Kolom B (2): NO. AGENDA
       // Kolom C (3): TGL SURAT
       // Kolom D (4): TGL SURAT MASUK
@@ -2002,120 +2230,135 @@ function doPost(e) {
       // Kolom I (9): KETERANGAN
       // Kolom J (10): Lampiran Fisik
 
-      const reqNoUrut = payload.no_urut ? String(payload.no_urut).trim() : "";
-      const reqNoAgenda = payload.no_agenda ? String(payload.no_agenda).trim() : "";
+      const reqNoUrut = noUrutStr;
+      const reqNoAgenda = noAgendaStr;
       const reqPerihal = payload.perihal ? String(payload.perihal).trim() : "";
 
       let targetRowIndex = -1;
       let finalNoUrut = reqNoUrut;
 
-      // Ambil seluruh data dari baris 2 sampai baris 301 (area template resmi 1..300)
-      const endRowScan = Math.max(sheet.getLastRow(), 301);
+      const actualLastRow = sheet.getLastRow();
+      const endRowScan = Math.max(actualLastRow, 301);
       const totalScan = Math.max(endRowScan - 1, 1);
-      const rangeData = sheet.getRange(2, 1, totalScan, 5).getValues(); // Baris 2 adalah index 0
+      const rangeData = sheet.getRange(2, 1, totalScan, 10).getValues(); // Baris 2 adalah index 0
 
-      // 1.A. Cegah duplikasi: Cek apakah no_agenda yang sama sudah ada di dalam area template (baris <= 301)
+      let maxExistingUrut = 0;
+      let lastFilledRow = 1;
+      for (let i = 0; i < rangeData.length; i++) {
+        const uNum = parseInt(String(rangeData[i][0] || "").trim(), 10);
+        if (!isNaN(uNum) && uNum > maxExistingUrut) maxExistingUrut = uNum;
+        const rAg = String(rangeData[i][1] || "").trim();
+        const rPer = String(rangeData[i][4] || "").trim();
+        if (rAg || rPer) {
+          lastFilledRow = i + 2;
+        }
+      }
+
+      // 1.A. Cegah duplikasi: Cek apakah no_agenda yang sama persis sudah ada di Spreadsheet
       if (reqNoAgenda && reqNoAgenda !== "-") {
         for (let i = 0; i < rangeData.length; i++) {
-          const rowUrut = String(rangeData[i][0]).trim();
-          const rowAgenda = String(rangeData[i][1]).trim();
+          const rowUrut = String(rangeData[i][0] || "").trim();
+          const rowAgenda = String(rangeData[i][1] || "").trim();
           if (rowAgenda && rowAgenda.toLowerCase() === reqNoAgenda.toLowerCase()) {
-            if (i + 2 <= 301) {
+            targetRowIndex = i + 2;
+            finalNoUrut = rowUrut || finalNoUrut;
+            break;
+          }
+        }
+      }
+
+      // 1.B. Cari baris berdasarkan Nomor Urut yang diminta (Kolom A == reqNoUrut)
+      if (targetRowIndex < 0 && reqNoUrut) {
+        const reqNum = parseInt(reqNoUrut, 10);
+        for (let i = 0; i < rangeData.length; i++) {
+          const rowUrutStr = String(rangeData[i][0] || "").trim();
+          const rowNum = parseInt(rowUrutStr, 10);
+          const rowAgenda = String(rangeData[i][1] || "").trim();
+          const rowPerihal = String(rangeData[i][4] || "").trim();
+
+          if ((!isNaN(reqNum) && rowNum === reqNum) || rowUrutStr === reqNoUrut) {
+            if (!rowAgenda && !rowPerihal) {
               targetRowIndex = i + 2;
-              finalNoUrut = rowUrut || finalNoUrut;
+              finalNoUrut = rowUrutStr || reqNoUrut;
+            }
+            break;
+          }
+        }
+      }
+
+      // 1.C. Jika reqNoUrut belum ada di Kolom A (atau slot reqNoUrut sudah terisi surat lain),
+      // cari slot kosong yang tepat SETELAH baris terisi terakhir tanpa menimpa nomor urut milik baris lain
+      if (targetRowIndex < 0) {
+        const startSearchIdx = Math.max(0, lastFilledRow - 1);
+        for (let i = startSearchIdx; i < rangeData.length; i++) {
+          const rowUrut = String(rangeData[i][0] || "").trim();
+          const rowAgenda = String(rangeData[i][1] || "").trim();
+          const rowPerihal = String(rangeData[i][4] || "").trim();
+          if (!rowAgenda && !rowPerihal) {
+            if (!reqNoUrut || !rowUrut || rowUrut === reqNoUrut) {
+              targetRowIndex = i + 2;
+              finalNoUrut = rowUrut || reqNoUrut || String(maxExistingUrut + 1);
               break;
             }
           }
         }
       }
 
-      // 1.B. Cari baris template berdasarkan Nomor Urut yang diminta (misal No. Urut 218 -> cari baris dengan Col A = 218)
-      // Prioritas UTAMA: Cocokkan No. Urut angka secara presisi
-      if (targetRowIndex < 0 && reqNoUrut) {
-        const reqNum = parseInt(reqNoUrut, 10);
-        for (let i = 0; i < rangeData.length; i++) {
-          const rowUrutStr = String(rangeData[i][0]).trim();
-          const rowNum = parseInt(rowUrutStr, 10);
-
-          if ((!isNaN(reqNum) && rowNum === reqNum) || rowUrutStr === reqNoUrut) {
-            targetRowIndex = i + 2;
-            finalNoUrut = rowUrutStr || reqNoUrut;
-            break;
-          }
-        }
-      }
-
-      // 1.C. Jika belum ditemukan baris dengan No Urut tersebut, cari BARIS KOSONG PERTAMA di dalam template (baris <= 301)
+      // 1.D. Fallback aman: tambah baris baru tepat di bawah baris paling akhir dengan nomor berurutan
       if (targetRowIndex < 0) {
-        for (let i = 0; i < Math.min(300, rangeData.length); i++) {
-          const rowUrut = String(rangeData[i][0]).trim();
-          const rowAgenda = String(rangeData[i][1]).trim();
-          const rowPerihal = String(rangeData[i][4]).trim();
-
-          if (!rowAgenda && !rowPerihal) {
-            targetRowIndex = i + 2;
-            finalNoUrut = rowUrut || (finalNoUrut ? finalNoUrut : String(i + 1));
-            break;
-          }
+        targetRowIndex = Math.max(actualLastRow + 1, lastFilledRow + 1, 2);
+        if (!finalNoUrut || parseInt(finalNoUrut, 10) <= maxExistingUrut) {
+          finalNoUrut = String(Math.max(maxExistingUrut + 1, targetRowIndex - 1));
         }
       }
 
-      // 1.D. Pengaman Ketat: Pastikan targetRowIndex TIDAK PERNAH melebihi baris 301 jika masih ada slot kosong
-      if (targetRowIndex < 0 || targetRowIndex > 301) {
-        for (let i = 0; i < Math.min(300, rangeData.length); i++) {
-          const rowUrut = String(rangeData[i][0]).trim();
-          const rowAgenda = String(rangeData[i][1]).trim();
-          const rowPerihal = String(rangeData[i][4]).trim();
-          if (!rowAgenda && !rowPerihal) {
-            targetRowIndex = i + 2;
-            finalNoUrut = rowUrut || finalNoUrut || String(i + 1);
-            break;
-          }
+      let driveFileUrl = "";
+      if (payload.fileBase64 && payload.fileName) {
+        const stdMasukName = formatStandardDriveFileNameGas(finalNoUrut || reqNoAgenda, payload.perihal || "", payload.fileName, payload.fileMime);
+        driveFileUrl = uploadFileToGoogleDrive(
+          payload.fileBase64,
+          stdMasukName,
+          payload.fileMime || "application/pdf",
+          "Surat Masuk 2026",
+          payload.old_drive_url || "",
+          reqNoAgenda && reqNoAgenda !== "-" ? reqNoAgenda : finalNoUrut
+        );
+        if (!driveFileUrl) {
+          return createJsonResponse({ status: "error", message: "Gagal mengunggah berkas ke Google Drive!" });
         }
       }
 
-      // 1.E. Fallback HANYA jika template 300 baris memang SUDAH BENAR-BENAR TERISI PENUH SELURUHNYA
-      if (targetRowIndex < 0) {
-        let lastFilledRow = 1;
-        for (let i = rangeData.length - 1; i >= 0; i--) {
-          const rowAgenda = String(rangeData[i][1]).trim();
-          const rowPerihal = String(rangeData[i][4]).trim();
-          if (rowAgenda || rowPerihal) {
-            lastFilledRow = i + 2;
-            break;
-          }
-        }
-        targetRowIndex = Math.max(lastFilledRow + 1, 302);
-        if (!finalNoUrut) {
-          finalNoUrut = String(targetRowIndex - 1);
-        }
+      let lampiranVal = payload.lampiran || "Surat Masuk";
+      if (driveFileUrl) {
+        lampiranVal = driveFileUrl;
       }
 
       const rowData = [
-        finalNoUrut,
-        reqNoAgenda,
+        sanitizeSheetCell(finalNoUrut),
+        sanitizeSheetCell(reqNoAgenda),
         tglSuratMasuk,
         tglDiterimaMasuk,
-        reqPerihal,
-        payload.dari || "CABANG DINAS WIL.VII",
-        payload.kepada || "SMA YWKA",
-        payload.kode_klasifikasi || "",
-        payload.keterangan || "",
-        lampiranVal
+        sanitizeSheetCell(reqPerihal),
+        sanitizeSheetCell(payload.dari || "CABANG DINAS WIL.VII"),
+        sanitizeSheetCell(payload.kepada || "SMA YWKA"),
+        sanitizeSheetCell(payload.kode_klasifikasi || ""),
+        sanitizeSheetCell(payload.keterangan || ""),
+        sanitizeSheetCell(lampiranVal)
       ];
 
-      // Tulis tepat ke baris target yang seharusnya (BUKAN appendRow di paling bawah!)
-      sheet.getRange(targetRowIndex, 1, 1, rowData.length).setValues([rowData]);
-      var dObj1 = parseDateForSheet(payload.tanggal_surat || tglSuratMasuk);
-      var dObj2 = parseDateForSheet(payload.tanggal_diterima || tglDiterimaMasuk);
-      if (dObj1 instanceof Date) { sheet.getRange(targetRowIndex, 3).setValue(dObj1).setNumberFormat("dd/mm/yyyy"); }
-      else if (tglSuratMasuk) { sheet.getRange(targetRowIndex, 3).setValue(tglSuratMasuk); }
-      if (dObj2 instanceof Date) { sheet.getRange(targetRowIndex, 4).setValue(dObj2).setNumberFormat("dd/mm/yyyy"); }
-      else if (tglDiterimaMasuk) { sheet.getRange(targetRowIndex, 4).setValue(tglDiterimaMasuk); }
-      try { repairDateCells(sheet); } catch (e) { }
+      // Tulis tepat ke baris target; jika penulisan Spreadsheet gagal, rollback berkas Drive baru agar tidak jadi yatim
       try {
-        sheet.getRange(targetRowIndex, 1, 1, rowData.length).setBorder(true, true, true, true, true, true);
-      } catch (e) { }
+        writeSuratMasukRowSafely(sheet, targetRowIndex, rowData, payload);
+      } catch (sheetWriteErr) {
+        if (driveFileUrl) {
+          const newId = extractDriveFileId(driveFileUrl);
+          if (newId) safeTrashArchiveFileById(newId);
+        }
+        return createJsonResponse({
+          status: "error",
+          message: "Gagal menulis baris " + targetRowIndex + " ke Spreadsheet: " + (sheetWriteErr && sheetWriteErr.message ? sheetWriteErr.message : sheetWriteErr)
+        });
+      }
 
       return createJsonResponse({
         status: "success",
@@ -2190,14 +2433,7 @@ function doPost(e) {
 
       let driveFileUrl = "";
       if (payload.fileBase64 && payload.fileName) {
-        // TAHAP 1: Hapus link di Spreadsheet terlebih dahulu
-        if (foundRow > 0 && (existingLampiran || oldDriveUrl)) {
-          sheet.getRange(foundRow, 10).setValue("");
-          SpreadsheetApp.flush();
-          Logger.log("✅ Tahap 1: Link drive lama di Surat Masuk baris " + foundRow + " telah dikosongkan saat edit.");
-        }
-
-        // TAHAP 2 & 3: Hapus duplikat di Drive lalu unggah berkas baru
+        // Unggah berkas baru dulu sebelum mengubah link di Sheet agar tidak hilang bila upload gagal
         const rowPerihalEditMasuk = payload.perihal || (foundRow > 0 ? String(sheet.getRange(foundRow, 5).getValue() || "").trim() : "");
         const stdEditMasukName = formatStandardDriveFileNameGas(newNoUrutStr || oldNoUrutStr || newAgendaStr || oldAgendaStr, rowPerihalEditMasuk, payload.fileName, payload.fileMime);
         driveFileUrl = uploadFileToGoogleDrive(
@@ -2208,6 +2444,9 @@ function doPost(e) {
           oldDriveUrl,
           newAgendaStr || oldAgendaStr || newNoUrutStr
         );
+        if (!driveFileUrl) {
+          return createJsonResponse({ status: "error", message: "Gagal mengunggah berkas pengganti ke Google Drive; data lama tetap dipertahankan." });
+        }
       }
 
       if (foundRow > 0) {
@@ -2219,16 +2458,16 @@ function doPost(e) {
         const tglDiterimaMasuk = formatToIndoDate(payload.tanggal_diterima || "");
 
         const rowData = [
-          newNoUrutStr || existingValues[0],
-          newAgendaStr,
+          sanitizeSheetCell(newNoUrutStr || existingValues[0]),
+          sanitizeSheetCell(newAgendaStr),
           tglSuratMasuk,
           tglDiterimaMasuk,
-          payload.perihal || "",
-          payload.dari || existingValues[5] || "CABANG DINAS WIL.VII",
-          payload.kepada || "SMA YWKA",
-          payload.kode_klasifikasi || "",
-          payload.keterangan || "",
-          finalLampiran
+          sanitizeSheetCell(payload.perihal || ""),
+          sanitizeSheetCell(payload.dari || existingValues[5] || "CABANG DINAS WIL.VII"),
+          sanitizeSheetCell(payload.kepada || "SMA YWKA"),
+          sanitizeSheetCell(payload.kode_klasifikasi || ""),
+          sanitizeSheetCell(payload.keterangan || ""),
+          sanitizeSheetCell(finalLampiran)
         ];
 
         sheet.getRange(foundRow, 1, 1, rowData.length).setValues([rowData]);
@@ -2313,21 +2552,17 @@ function doPost(e) {
         }
       }
 
-      const oldDriveUrl = payload.old_drive_url || existingLampiran;
-
-      // ===================================================================
-      // TAHAP 1: HAPUS DULU LINK DRIVE DI SPREADSHEET (SURAT MASUK)
-      // ===================================================================
-      if (foundRow > 0 && (existingLampiran || oldDriveUrl)) {
-        sheet.getRange(foundRow, 10).setValue(""); // Kosongkan link di Kolom J (10)
-        SpreadsheetApp.flush();
-        Logger.log("✅ Tahap 1: Link drive lama di Surat Masuk baris " + foundRow + " telah dikosongkan dari Spreadsheet.");
+      if (foundRow <= 0) {
+        return createJsonResponse({
+          status: "error",
+          message: "Baris surat masuk (No. Urut " + (noUrutStr || "-") + " / No. Agenda " + (noAgendaStr || "-") + ") tidak ditemukan di Spreadsheet!"
+        });
       }
 
-      // ===================================================================
-      // TAHAP 2 & 3: HAPUS DUPLIKAT DI DRIVE LALU UNGGAH BERKAS BARU
-      // ===================================================================
-      const rowPerihalLampMasuk = foundRow > 0 ? String(sheet.getRange(foundRow, 5).getValue() || "").trim() : (payload.perihal || "");
+      const oldDriveUrl = payload.old_drive_url || existingLampiran;
+
+      // TAHAP 1: Unggah berkas baru dulu agar berkas & link lama aman bila upload gagal
+      const rowPerihalLampMasuk = String(sheet.getRange(foundRow, 5).getValue() || "").trim() || (payload.perihal || "");
       const stdLampMasukName = formatStandardDriveFileNameGas(noUrutStr || noAgendaStr, rowPerihalLampMasuk, payload.fileName, payload.fileMime);
       const driveUrl = uploadFileToGoogleDrive(
         payload.fileBase64,
@@ -2339,17 +2574,13 @@ function doPost(e) {
       );
 
       if (!driveUrl) {
-        return createJsonResponse({ status: "error", message: "Gagal mengunggah berkas ke Google Drive!" });
+        return createJsonResponse({ status: "error", message: "Gagal mengunggah berkas ke Google Drive! Tautan lama tetap dipertahankan." });
       }
 
-      // ===================================================================
-      // TAHAP 4: SIMPAN TAUTAN BERKAS BARU KE SPREADSHEET
-      // ===================================================================
-      if (foundRow > 0) {
-        sheet.getRange(foundRow, 10).setValue(driveUrl);
-        SpreadsheetApp.flush();
-        Logger.log("✅ Tahap 4: Tautan berkas Drive baru berhasil disimpan ke Spreadsheet Surat Masuk.");
-      }
+      // TAHAP 2: Simpan tautan berkas baru ke Spreadsheet
+      sheet.getRange(foundRow, 10).setValue(sanitizeSheetCell(driveUrl));
+      SpreadsheetApp.flush();
+      Logger.log("✅ Tautan berkas Drive baru berhasil disimpan ke Spreadsheet Surat Masuk.");
 
       return createJsonResponse({
         status: "success",
@@ -2381,8 +2612,13 @@ function doPost(e) {
 
       if (isMasuk) {
         if (!isNaN(rowIndex) && rowIndex >= 2 && rowIndex <= lastRow) {
-          foundRow = rowIndex;
-        } else if (noUrutStr && lastRow >= 2) {
+          const checkUrut = String(sheet.getRange(rowIndex, 1).getValue()).trim();
+          const checkAgenda = String(sheet.getRange(rowIndex, 2).getValue()).trim();
+          if ((noUrutStr && checkUrut === noUrutStr) || (noAgendaStr && noAgendaStr !== "-" && checkAgenda === noAgendaStr)) {
+            foundRow = rowIndex;
+          }
+        }
+        if (foundRow < 0 && noUrutStr && lastRow >= 2) {
           const colUrut = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
           for (let i = 0; i < colUrut.length; i++) {
             if (String(colUrut[i][0]).trim() === noUrutStr) {
@@ -2414,21 +2650,13 @@ function doPost(e) {
         }
       }
 
-      // Hapus berkas lama & duplikat di Google Drive
-      const fileUrlToTrash = payload.old_drive_url || existingLampiran;
+      // Hapus berkas lama di Google Drive hanya jika berada dalam folder arsip SMA YWKA
+      const fileUrlToTrash = existingLampiran || payload.old_drive_url;
       const fileId = extractDriveFileId(fileUrlToTrash);
       let trashedFromDrive = false;
 
       if (fileId) {
-        try {
-          const f = DriveApp.getFileById(fileId);
-          if (f && !f.isTrashed()) {
-            f.setTrashed(true);
-            trashedFromDrive = true;
-          }
-        } catch (e) {
-          Logger.log("Info trash drive file: " + e.toString());
-        }
+        trashedFromDrive = safeTrashArchiveFileById(fileId);
       }
 
       return createJsonResponse({
@@ -2440,7 +2668,7 @@ function doPost(e) {
     }
 
     // ==========================================
-    // 8. HAPUS DATA SURAT MASUK (CLEAR-ONLY TANPA MENGHAPUS BARIS TEMPLATE)
+    // 8. HAPUS DATA SURAT MASUK (CLEAR-ONLY ISINYA SAJA, TANPA MENGHAPUS BARIS & NO. URUT)
     // ==========================================
     if (action === "delete_surat_masuk") {
       const sheet = ss.getSheetByName(SHEET_SURAT_MASUK);
@@ -2448,52 +2676,75 @@ function doPost(e) {
         return createJsonResponse({ status: "error", message: "Sheet " + SHEET_SURAT_MASUK + " tidak ditemukan!" });
       }
 
-      const noAgendaStr = String(payload.no_agenda || "").trim();
-      const noUrutStr = String(payload.no_urut || "").trim();
-      const lastRow = sheet.getLastRow();
-      const clearedRows = [];
+      const resClear = clearSingleSuratMasukRow(sheet, payload);
+      SpreadsheetApp.flush();
 
-      // Cari baris target berdasarkan row_index, no_urut, atau no_agenda
-      let targetRow = -1;
-      const rowIndex = parseInt(payload.row_index, 10);
-      if (!isNaN(rowIndex) && rowIndex >= 2 && rowIndex <= lastRow) {
-        targetRow = rowIndex;
-      } else if (lastRow >= 2) {
-        const totalScan = lastRow - 1;
-        const vals = sheet.getRange(2, 1, totalScan, 2).getValues();
-        for (let i = 0; i < totalScan; i++) {
-          const rowUrut = String(vals[i][0]).trim();
-          const rowAgenda = String(vals[i][1]).trim();
-          if ((noUrutStr && rowUrut === noUrutStr) || (noAgendaStr && rowAgenda.toLowerCase() === noAgendaStr.toLowerCase())) {
-            targetRow = i + 2;
-            break;
-          }
-        }
-      }
-
-      if (targetRow > 0) {
-        // Hapus file di Google Drive jika ada
-        const oldLampiran = String(sheet.getRange(targetRow, 10).getValue()).trim();
-        if (oldLampiran) {
-          const oldId = extractDriveFileId(oldLampiran);
-          if (oldId) {
-            try {
-              const oldFile = DriveApp.getFileById(oldId);
-              if (oldFile && !oldFile.isTrashed()) oldFile.setTrashed(true);
-            } catch (e) { }
-          }
-        }
-
-        // HANYA HAPUS ISINYA (Clear-Only) tanpa menghapus baris fisik template
-        sheet.getRange(targetRow, 2, 1, 9).setValues([["", "", "", "", "CABANG DINAS WIL.VII", "SMA YWKA", "", "", "Surat Masuk"]]);
-        clearedRows.push(targetRow);
+      if (resClear.clearedRows.length === 0) {
+        return createJsonResponse({
+          status: "error",
+          message: "Data surat masuk (No. Agenda: " + (payload.no_agenda || "-") + ", No. Urut: " + (payload.no_urut || "-") + ") tidak ditemukan di Spreadsheet!",
+          no_agenda: String(payload.no_agenda || "").trim(),
+          cleared_rows: []
+        });
       }
 
       return createJsonResponse({
         status: "success",
-        message: "Data surat masuk berhasil dibersihkan dari Spreadsheet tanpa merusak baris atau nomor urut!",
-        no_agenda: noAgendaStr,
-        cleared_rows: clearedRows
+        message: "Isi data surat masuk berhasil dikosongkan dari Spreadsheet (baris & nomor urut tetap utuh)" +
+          (resClear.trashedDriveCount > 0 ? " dan berkas Google Drive dipindahkan ke Sampah!" : "!"),
+        no_agenda: String(payload.no_agenda || "").trim(),
+        cleared_rows: resClear.clearedRows,
+        trashed_drive_count: resClear.trashedDriveCount
+      });
+    }
+
+    // ==========================================
+    // 8.B. HAPUS BATCH SURAT MASUK MODE SELECTED (CLEAR-ONLY + TRASH DRIVE)
+    // ==========================================
+    if (action === "delete_batch_surat_masuk") {
+      const sheet = ss.getSheetByName(SHEET_SURAT_MASUK);
+      if (!sheet) {
+        return createJsonResponse({ status: "error", message: "Sheet " + SHEET_SURAT_MASUK + " tidak ditemukan!" });
+      }
+
+      const items = Array.isArray(payload.items) ? payload.items : [];
+      if (items.length === 0) {
+        return createJsonResponse({ status: "error", message: "Tidak ada daftar surat masuk yang dipilih untuk dihapus!" });
+      }
+
+      const lastRow = sheet.getLastRow();
+      const sheetValues = lastRow >= 2 ? sheet.getRange(2, 1, lastRow - 1, 10).getValues() : [];
+      const allClearedRows = [];
+      let totalTrashedDrive = 0;
+      const results = [];
+
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i] || {};
+        const rClear = clearSingleSuratMasukRow(sheet, it, sheetValues);
+        for (let c = 0; c < rClear.clearedRows.length; c++) {
+          allClearedRows.push(rClear.clearedRows[c]);
+        }
+        totalTrashedDrive += rClear.trashedDriveCount;
+        results.push({
+          id: it.id || "",
+          no_agenda: it.no_agenda || "",
+          no_urut: it.no_urut || "",
+          cleared_rows: rClear.clearedRows,
+          trashed_drive_count: rClear.trashedDriveCount,
+          success: rClear.clearedRows.length > 0
+        });
+      }
+
+      SpreadsheetApp.flush();
+
+      return createJsonResponse({
+        status: "success",
+        message: "Berhasil mengosongkan " + allClearedRows.length + " data surat masuk di Spreadsheet tanpa merusak nomor urut" +
+          (totalTrashedDrive > 0 ? " dan memindahkan " + totalTrashedDrive + " berkas Drive ke Sampah!" : "!"),
+        cleared_count: allClearedRows.length,
+        cleared_rows: allClearedRows,
+        trashed_drive_count: totalTrashedDrive,
+        results: results
       });
     }
 
@@ -2547,13 +2798,19 @@ function doPost(e) {
           } catch (e) { }
         }
 
-        // Hapus juga baris apapun di bawah 302 yang salah ter-append ke paling bawah
+        // Hapus baris trailing yang benar-benar kosong di bawah 302 (jangan hapus surat valid > 300)
         if (sheet.getLastRow() > 302) {
           for (var ex = sheet.getLastRow(); ex > 302; ex--) {
-            try {
-              sheet.deleteRow(ex);
-              removedCount++;
-            } catch (e) { }
+            var exRow = sheet.getRange(ex, 1, 1, 5).getValues()[0];
+            var exUrut = String(exRow[0] || "").trim();
+            var exAgenda = String(exRow[1] || "").trim();
+            var exPerihal = String(exRow[4] || "").trim();
+            if (!exUrut && !exAgenda && !exPerihal) {
+              try {
+                sheet.deleteRow(ex);
+                removedCount++;
+              } catch (e) { }
+            }
           }
         }
       }
@@ -2569,6 +2826,8 @@ function doPost(e) {
   } catch (err) {
     return ContentService.createTextOutput(JSON.stringify({ status: "error", message: err.toString() }))
       .setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    try { lock.releaseLock(); } catch (eLock) { }
   }
 }
 
@@ -2650,6 +2909,9 @@ function getDriveFileBase64Payload(fileIdOrUrl) {
     const file = DriveApp.getFileById(fileId);
     if (!file || file.isTrashed()) {
       return { status: "error", message: "Berkas tidak ditemukan atau sudah berada di Sampah Google Drive." };
+    }
+    if (!isFileInArchiveFolders(file)) {
+      return { status: "error", message: "Akses ditolak: berkas berada di luar folder arsip SMA YWKA." };
     }
 
     const origMime = file.getMimeType() || "";
@@ -2777,78 +3039,88 @@ function formatStandardDriveFileNameGas(no, perihal, origFileName, mimeType) {
  */
 function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName, oldFileUrl, agendaNumber, oldAgendaNumber) {
   try {
-    let mainFolder;
-    try {
-      mainFolder = DriveApp.getFolderById(FOLDER_DRIVE_ID);
-    } catch (e) {
-      const folderIter = DriveApp.getFoldersByName(FOLDER_DRIVE_UTAMA);
-      if (folderIter.hasNext()) {
-        mainFolder = folderIter.next();
-      } else {
-        mainFolder = DriveApp.createFolder(FOLDER_DRIVE_UTAMA);
-      }
-    }
-
-    let targetFolder = mainFolder;
-    if (subfolderName) {
-      const subIter = mainFolder.getFoldersByName(subfolderName);
-      if (subIter.hasNext()) {
-        targetFolder = subIter.next();
-      } else {
-        targetFolder = mainFolder.createFolder(subfolderName);
-      }
+    if (!base64Data || !isAllowedUploadFile(mimeType, fileName)) {
+      Logger.log("Ditolak: Tipe berkas tidak diizinkan untuk diunggah (" + mimeType + " / " + fileName + ")");
+      return "";
     }
 
     const decodedBytes = Utilities.base64Decode(base64Data);
-    const blob = Utilities.newBlob(decodedBytes, mimeType, fileName);
+    if (!decodedBytes || decodedBytes.length === 0 || decodedBytes.length > 25 * 1024 * 1024) {
+      Logger.log("Ditolak: Ukuran berkas tidak valid atau melebihi batas 25 MB.");
+      return "";
+    }
 
-    const oldId = extractDriveFileId(oldFileUrl);
+    let targetFolder = null;
+    if (subfolderName === "Surat Keluar 2026") {
+      targetFolder = getSuratKeluarFolder();
+    } else if (subfolderName === "Surat Masuk 2026") {
+      targetFolder = getSuratMasukFolder();
+    }
 
-    // ==============================================================
-    // SKEMA BERSIH: HAPUS FILE LAMA & SELURUH DUPLIKAT DI DRIVE, LALU BUAT BARU
-    // ==============================================================
-    // 1. Pindahkan berkas lama ke Sampah berdasarkan oldFileId
-    if (oldId) {
+    if (!targetFolder) {
+      let mainFolder;
       try {
-        const oldFile = DriveApp.getFileById(oldId);
-        if (oldFile && !oldFile.isTrashed()) {
-          Logger.log("??? Menimpa: membuang berkas lama ke Sampah (by ID): " + oldFile.getName() + " (" + oldId + ")");
-          oldFile.setTrashed(true);
-        }
+        mainFolder = DriveApp.getFolderById(FOLDER_DRIVE_ID);
       } catch (e) {
-        Logger.log("Info: Berkas lama ID " + oldId + " tidak ditemukan atau sudah dibuang: " + e.toString());
+        const folderIter = DriveApp.getFoldersByName(FOLDER_DRIVE_UTAMA);
+        if (folderIter.hasNext()) {
+          mainFolder = folderIter.next();
+        } else {
+          mainFolder = DriveApp.createFolder(FOLDER_DRIVE_UTAMA);
+        }
+      }
+
+      targetFolder = mainFolder;
+      if (subfolderName) {
+        const subIter = mainFolder.getFoldersByName(subfolderName);
+        if (subIter.hasNext()) {
+          targetFolder = subIter.next();
+        } else {
+          targetFolder = mainFolder.createFolder(subfolderName);
+        }
       }
     }
 
-    // 2. Bersihkan file di folder yang memiliki nama sama persis (case-insensitive) atau nomor agenda sama
+    const blob = Utilities.newBlob(decodedBytes, mimeType, fileName);
+
+    // 1. Buat berkas baru terlebih dahulu agar berkas lama tidak hilang jika createFile gagal
+    const driveFile = targetFolder.createFile(blob);
+    const newFileId = driveFile.getId();
+    try {
+      driveFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (e) { }
+
+    // 2. Setelah berkas baru sukses dibuat, pindahkan berkas lama ke Sampah (dengan validasi folder arsip)
+    const oldId = extractDriveFileId(oldFileUrl);
+    if (oldId && oldId !== newFileId) {
+      safeTrashArchiveFileById(oldId);
+    }
+
+    // 3. Bersihkan duplikat lama di folder target (lewati berkas baru & gunakan regex awalan nomor agenda yang ketat)
     const normNewName = (fileName || "").trim().toLowerCase();
-    const agendasToMatch = [];
-    if (agendaNumber) agendasToMatch.push(String(agendaNumber).trim());
+    const regexes = [];
+    const r1 = buildStrictAgendaFileRegex(agendaNumber);
+    if (r1) regexes.push(r1);
     if (oldAgendaNumber && String(oldAgendaNumber).trim() !== String(agendaNumber).trim()) {
-      agendasToMatch.push(String(oldAgendaNumber).trim());
+      const r2 = buildStrictAgendaFileRegex(oldAgendaNumber);
+      if (r2) regexes.push(r2);
     }
 
     const allFiles = targetFolder.getFiles();
     while (allFiles.hasNext()) {
       const f = allFiles.next();
-      if (f.isTrashed()) continue;
+      if (f.isTrashed() || f.getId() === newFileId) continue;
       const fName = f.getName().trim();
       const fNameLower = fName.toLowerCase();
 
       let shouldTrash = false;
-      // Nama sama persis (case-insensitive)
       if (normNewName && fNameLower === normNewName) {
         shouldTrash = true;
       }
 
-      // Cocok dengan nomor agenda (misal No. 617, 619, dsb)
-      if (!shouldTrash && agendasToMatch.length > 0) {
-        for (let a = 0; a < agendasToMatch.length; a++) {
-          const ag = agendasToMatch[a];
-          if (!ag || ag === "-" || ag === "0") continue;
-          const escapedAg = ag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          const agRegex = new RegExp("(?:^|[^0-9])(?:no\\.?\\s*|agenda\\s*)?" + escapedAg + "(?![0-9a-zA-Z])", "i");
-          if (agRegex.test(fName)) {
+      if (!shouldTrash && regexes.length > 0) {
+        for (let a = 0; a < regexes.length; a++) {
+          if (regexes[a].test(fName)) {
             shouldTrash = true;
             break;
           }
@@ -2857,7 +3129,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName, 
 
       if (shouldTrash) {
         try {
-          Logger.log("??? Menimpa berkas lama di Drive: " + fName + " (" + f.getId() + ")");
+          Logger.log("Menimpa berkas lama di Drive: " + fName + " (" + f.getId() + ")");
           f.setTrashed(true);
         } catch (e) {
           Logger.log("Gagal membuang berkas lama " + fName + ": " + e.toString());
@@ -2865,13 +3137,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName, 
       }
     }
 
-    // 3. Buat berkas baru pengganti di targetFolder
-    const driveFile = targetFolder.createFile(blob);
-    try {
-      driveFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-    } catch (e) { }
-
-    Logger.log("? Berkas baru berhasil disimpan menggantikan versi lama: " + driveFile.getName());
+    Logger.log("Berkas baru berhasil disimpan menggantikan versi lama: " + driveFile.getName());
     return driveFile.getUrl();
   } catch (err) {
     Logger.log("Gagal replace berkas ke Google Drive: " + err.toString());

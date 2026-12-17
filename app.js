@@ -60,6 +60,7 @@ let state = {
   lastFilledAgendaNumber: "620",
   nextKeluarAgenda: "621",
   isSyncing: false,
+  isPendingSyncing: false,
   appsScriptVersion: null,
   appsScriptOutdated: false,
   selectedCategory: "all",
@@ -75,9 +76,51 @@ let state = {
   batchKeluarItems: [],
   batchEditKeluarItems: [],
   batchMasukItems: [],
-  batchMasukMode: "new"
+  batchMasukMode: "new",
+  masukEmptySheetUruts: [],
+  masukSheetUrutMap: {}
 };
 window.state = state;
+
+/**
+ * Helper aman menulis ke localStorage agar QuotaExceededError tidak memutus alur simpan/UI
+ */
+function safeLocalStorageSet(key, value) {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch (err) {
+    console.warn("Gagal menyimpan cache lokal (" + key + "):", err);
+    return false;
+  }
+}
+
+/**
+ * Helper validasi ukuran berkas upload (batas aman Apps Script 20 MB)
+ */
+const MAX_UPLOAD_FILE_BYTES = 20 * 1024 * 1024;
+function validateUploadFileSize(file) {
+  if (!file) return true;
+  if (file.size > MAX_UPLOAD_FILE_BYTES) {
+    showToast(`Ukuran berkas "${file.name}" melebihi batas maksimal 20 MB!`, "warning");
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Helper pindah tab navigasi secara terprogram
+ */
+function switchTab(tabId) {
+  const navBtn = document.querySelector(`.nav-item[data-tab="${tabId}"]`);
+  if (navBtn) {
+    navBtn.click();
+    return;
+  }
+  document.querySelectorAll(".tab-pane").forEach((p) => p.classList.remove("active"));
+  const targetPane = document.getElementById(tabId);
+  if (targetPane) targetPane.classList.add("active");
+}
 
 // Bulan Romawi Converter
 const ROMAN_MONTHS = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"];
@@ -1312,14 +1355,7 @@ function hydrateFromCacheOrBuiltin() {
         loadBuiltinSampleData();
       }
       if (Array.isArray(parsedMasuk) && parsedMasuk.length > 0) {
-        // Cek integritas cache surat masuk: jika terdeteksi nomor urut melompat tidak wajar (> 300), bersihkan cache
-        const hasCorruptedNumbers = parsedMasuk.some(m => parseInt(m.noUrut, 10) > 300);
-        if (hasCorruptedNumbers) {
-          localStorage.removeItem("cache_surat_masuk_2026");
-          loadBuiltinSampleData();
-        } else {
-          state.suratMasuk = deduplicateItems(parsedMasuk, "masuk");
-        }
+        state.suratMasuk = deduplicateItems(parsedMasuk, "masuk");
       }
     } catch (e) {
       loadBuiltinSampleData();
@@ -1347,7 +1383,6 @@ function hydrateFromCacheOrBuiltin() {
   if (unsyncedMasuk.length > 0) {
     const remainingMasuk = [];
     unsyncedMasuk.forEach(uItem => {
-      if (parseInt(uItem.noUrut, 10) > 300) return; // Singkirkan data korup lama jika ada
       const found = state.suratMasuk.some(m => (m.noUrut && uItem.noUrut && m.noUrut === uItem.noUrut) || (m.perihal && uItem.perihal && m.perihal === uItem.perihal));
       if (!found) {
         state.suratMasuk.push(uItem);
@@ -1355,7 +1390,7 @@ function hydrateFromCacheOrBuiltin() {
       }
     });
     state.suratMasuk.sort((a, b) => (parseInt(a.noUrut, 10) || 0) - (parseInt(b.noUrut, 10) || 0));
-    localStorage.setItem("unsynced_surat_masuk", JSON.stringify(remainingMasuk));
+    safeLocalStorageSet("unsynced_surat_masuk", JSON.stringify(remainingMasuk));
   }
 
   calculateNextSequence();
@@ -3147,7 +3182,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName) 
 
   if (codeArea) {
     codeArea.value = scriptCode;
-    // Muat langsung dari google-apps-script.js tanpa cache agar selalu sinkron dengan versi terbaru v3.12
+    // Muat langsung dari google-apps-script.js tanpa cache agar selalu sinkron dengan versi terbaru v3.13
     fetch("google-apps-script.js?t=" + Date.now(), { cache: "no-store" })
       .then(res => res.text())
       .then(latestCode => {
@@ -3162,7 +3197,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName) 
   if (btnCopyScript) {
     btnCopyScript.addEventListener("click", async () => {
       let codeToCopy = (codeArea && codeArea.value) ? codeArea.value : scriptCode;
-      if (!codeToCopy.includes("VERSI 3.12")) {
+      if (!codeToCopy.includes("VERSI 3.13")) {
         try {
           const freshRes = await fetch("google-apps-script.js?t=" + Date.now(), { cache: "no-store" });
           const freshCode = await freshRes.text();
@@ -3173,7 +3208,7 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName) 
         } catch (e) { }
       }
       if (!codeToCopy.includes("VERSI 3.")) {
-        showToast("⚠️ Gagal memuat kode v3.12 terbaru (mode offline/file lokal). Silakan salin langsung dari file google-apps-script.js di folder proyek!", "warning");
+        showToast("⚠️ Gagal memuat kode v3.13 terbaru (mode offline/file lokal). Silakan salin langsung dari file google-apps-script.js di folder proyek!", "warning");
         return;
       }
       try {
@@ -3242,7 +3277,7 @@ async function checkAppsScriptVersionStatus(showFeedbackToast = false, overrideU
 function initEventListeners() {
   const btnRefresh = document.getElementById("btnRefreshData");
   if (btnRefresh) {
-    btnRefresh.addEventListener("click", () => { loadDataFromSpreadsheet(); syncAllPendingItems(); });
+    btnRefresh.addEventListener("click", () => { loadDataFromSpreadsheet(); });
   }
 
   const genKode = document.getElementById("genKodeKlasifikasi");
@@ -4222,6 +4257,7 @@ async function fetchSingleCsv(url, timeoutMs = 6000) {
  * Muat Data dari Google Spreadsheet (Cepat & Paralel)
  */
 async function loadDataFromSpreadsheet() {
+  if (state.isSyncing) return;
   setLoadingState(true);
   updateConnectionStatus(false, "Menyinkronkan Spreadsheet...");
 
@@ -4351,7 +4387,6 @@ async function loadDataFromSpreadsheet() {
     if (unsyncedMasuk.length > 0) {
       const remainingMasuk = [];
       unsyncedMasuk.forEach(uItem => {
-        if (parseInt(uItem.noUrut, 10) > 300) return; // Singkirkan data korup lama jika ada
         const found = state.suratMasuk.some(m => (m.noUrut && uItem.noUrut && m.noUrut === uItem.noUrut) || (m.perihal && uItem.perihal && m.perihal === uItem.perihal));
         if (!found) {
           state.suratMasuk.push(uItem);
@@ -4359,13 +4394,13 @@ async function loadDataFromSpreadsheet() {
         }
       });
       state.suratMasuk.sort((a, b) => (parseInt(a.noUrut, 10) || 0) - (parseInt(b.noUrut, 10) || 0));
-      localStorage.setItem("unsynced_surat_masuk", JSON.stringify(remainingMasuk));
+      safeLocalStorageSet("unsynced_surat_masuk", JSON.stringify(remainingMasuk));
     }
 
     calculateNextSequence();
 
-    localStorage.setItem("cache_surat_keluar_2026", JSON.stringify(state.suratKeluar));
-    localStorage.setItem("cache_surat_masuk_2026", JSON.stringify(state.suratMasuk));
+    safeLocalStorageSet("cache_surat_keluar_2026", JSON.stringify(state.suratKeluar));
+    safeLocalStorageSet("cache_surat_masuk_2026", JSON.stringify(state.suratMasuk));
 
     updateConnectionStatus(true, "Terhubung ke Google Sheets (Live)"); syncAllPendingItems().catch(() => { });
   } catch (err) {
@@ -4421,13 +4456,13 @@ function normalizeDriveFileUrl(val) {
  */
 function hasDriveFileAttached(item) {
   if (!item) return false;
-  if (item.driveUrl && item.driveUrl.includes("http")) return true;
+  if (item.driveUrl && /^https?:\/\//i.test(String(item.driveUrl).trim())) return true;
   if (item.fileBase64) return true;
   if (item.status === true) return true; // Checkbox di Kolom B Spreadsheet telah diceklis
   if (item.lampiran) {
     const lamp = String(item.lampiran).trim();
     if (lamp && lamp !== "Surat Keluar" && lamp !== "Surat Masuk" && lamp !== "-") {
-      if (lamp.includes("drive.google.com") || lamp.startsWith("http") || lamp.startsWith("/d/") || lamp.startsWith("/1") || /^[a-zA-Z0-9_-]{20,}$/.test(lamp)) {
+      if (lamp.includes("drive.google.com") || /^https?:\/\//i.test(lamp) || lamp.startsWith("/d/") || lamp.startsWith("/1") || /^[a-zA-Z0-9_-]{20,}$/.test(lamp)) {
         return true;
       }
     }
@@ -4444,13 +4479,14 @@ function getDriveLinkHref(item, type = "keluar") {
     ? (state.driveKeluarUrl || "https://drive.google.com/drive/folders/15sHeKCXOjXDAFfHJtzKKZYA9OpYQb3R5")
     : (state.driveMasukUrl || "https://drive.google.com/drive/folders/11QCXz3fc9TCr993YIWIrH5JPwBr3my2W");
 
-  if (item.driveUrl && item.driveUrl.includes("http")) {
-    return item.driveUrl;
+  const rawDriveUrl = String(item.driveUrl || "").trim();
+  if (/^https?:\/\//i.test(rawDriveUrl)) {
+    return rawDriveUrl;
   }
   const normLampiran = normalizeDriveFileUrl(item.lampiran);
-  if (normLampiran) return normLampiran;
+  if (normLampiran && /^https?:\/\//i.test(normLampiran)) return normLampiran;
 
-  return defaultFolder;
+  return /^https?:\/\//i.test(defaultFolder) ? defaultFolder : "";
 }
 
 /**
@@ -4547,20 +4583,33 @@ function parseCsvKeluar(csvText) {
 function parseCsvMasuk(csvText) {
   const rows = parseCsvRows(csvText);
   const rawItems = [];
+  const emptySheetUruts = [];
+  const sheetUrutMap = {};
 
   for (let i = 1; i < rows.length; i++) {
     const r = rows[i];
     if (!r || r.length < 5) continue;
     if (r[0] === "NO. URUT" || r[0] === "BUKU AGENDA SURAT MASUK" || (r[0] && String(r[0]).includes("BUKU AGENDA"))) continue;
 
+    const rawUrutStr = (r[0] || "").trim();
+    const rawUrutNum = parseInt(rawUrutStr, 10);
     const perihal = (r[4] || "").trim();
     const noAgenda = (r[1] || "").trim();
     const lampiranVal = (r[9] || "").trim();
     const normalizedDriveUrlM = normalizeDriveFileUrl(lampiranVal);
     const hasDriveFileM = Boolean(normalizedDriveUrlM || (lampiranVal && (lampiranVal.includes("http") || lampiranVal.startsWith("/d/") || lampiranVal.startsWith("/1") || /^[a-zA-Z0-9_-]{20,}$/.test(lampiranVal))));
 
+    if (!isNaN(rawUrutNum) && rawUrutNum > 0) {
+      sheetUrutMap[rawUrutNum] = i + 1;
+    }
+
     // Abaikan baris template kosong di mana kolom B hanya berisi angka urutan (218, 219, dst) tanpa perihal
-    if (!perihal && (!noAgenda || /^\d+$/.test(noAgenda))) continue;
+    if (!perihal && (!noAgenda || /^\d+$/.test(noAgenda))) {
+      if (!isNaN(rawUrutNum) && rawUrutNum > 0) {
+        emptySheetUruts.push(rawUrutNum);
+      }
+      continue;
+    }
 
     let tglSuratVal = formatDateIndo((r[2] || "").trim());
     let tglMasukVal = formatDateIndo((r[3] || "").trim());
@@ -4642,6 +4691,9 @@ function parseCsvMasuk(csvText) {
       it.noUrut = String(idx + 1);
     }
   }
+
+  state.masukEmptySheetUruts = emptySheetUruts;
+  state.masukSheetUrutMap = sheetUrutMap;
 
   return items;
 }
@@ -4797,12 +4849,12 @@ function renderSuratKeluarTable() {
     const rowNum = start + idx + 1;
     const isSelected = state.selectedKeluarIds ? state.selectedKeluarIds.has(item.id) : false;
     const hasDriveFile = hasDriveFileAttached(item);
-    const targetDriveHref = getDriveLinkHref(item, "keluar");
+    const targetDriveHref = escapeHtml(getDriveLinkHref(item, "keluar"));
     const driveLinkHtml = hasDriveFile
       ? `<a href="${targetDriveHref}" target="_blank" rel="noopener noreferrer" class="btn-drive-link" title="Berkas sudah tersedia di Google Drive (Klik untuk membuka berkas)">
            <i class="fa-brands fa-google-drive"></i> Berkas Drive
          </a>`
-      : `<button type="button" class="btn-upload-direct" title="Berkas belum diunggah ke Google Drive Surat Keluar (Klik untuk mengunggah)" onclick="openUploadModalKeluar('${item.id}')">
+      : `<button type="button" class="btn-upload-direct" title="Berkas belum diunggah ke Google Drive Surat Keluar (Klik untuk mengunggah)" onclick="openUploadModalKeluar('${escapeHtml(item.id)}')">
            <i class="fa-solid fa-cloud-arrow-up"></i> Upload Drive
          </button>`;
 
@@ -4832,7 +4884,7 @@ function renderSuratKeluarTable() {
         <td style="text-align: center;">${driveLinkHtml}</td>
         <td style="text-align: center;">
           <div class="action-buttons">
-            <button type="button" class="btn-table-action" title="Salin Nomor Surat" onclick="copyText('${escapeQuotes(item.nomorLengkap)}')">
+            <button type="button" class="btn-table-action" title="Salin Nomor Surat" data-copy="${escapeHtml(item.nomorLengkap || '')}" onclick="copyText(this.dataset.copy)">
               <i class="fa-solid fa-copy"></i>
             </button>
             <button type="button" class="btn-table-action btn-print-action" title="Cetak Lembar Disposisi & Agenda" onclick="openDirectPrint('${item.id}', 'keluar')">
@@ -4949,12 +5001,12 @@ function renderSuratMasukTable() {
   currentSlice.forEach((item, idx) => {
     const rowNum = start + idx + 1;
     const hasDriveFile = hasDriveFileAttached(item);
-    const targetDriveMasukHref = getDriveLinkHref(item, "masuk");
+    const targetDriveMasukHref = escapeHtml(getDriveLinkHref(item, "masuk"));
     const driveLinkHtml = hasDriveFile
       ? `<a href="${targetDriveMasukHref}" target="_blank" rel="noopener noreferrer" class="btn-drive-link" title="Berkas scan sudah tersedia di Google Drive (Klik untuk membuka berkas)">
            <i class="fa-brands fa-google-drive"></i> Berkas Drive
          </a>`
-      : `<button type="button" class="btn-upload-direct" title="Berkas scan belum diunggah ke Google Drive Surat Masuk (Klik untuk mengunggah)" onclick="openUploadModalMasuk('${item.id}')">
+      : `<button type="button" class="btn-upload-direct" title="Berkas scan belum diunggah ke Google Drive Surat Masuk (Klik untuk mengunggah)" onclick="openUploadModalMasuk('${escapeHtml(item.id)}')">
            <i class="fa-solid fa-cloud-arrow-up"></i> Upload Drive
          </button>`;
 
@@ -4963,9 +5015,9 @@ function renderSuratMasukTable() {
     html += `
       <tr class="${isSelected ? 'row-selected' : ''}">
         <td style="text-align: center;">
-          <input type="checkbox" class="check-item-masuk table-checkbox" data-id="${item.id}" data-agenda="${escapeHtml(item.noAgenda || '')}" ${isSelected ? 'checked' : ''} aria-label="Pilih surat ${escapeHtml(item.noAgenda || '')}">
+          <input type="checkbox" class="check-item-masuk table-checkbox" data-id="${escapeHtml(item.id)}" data-agenda="${escapeHtml(item.noAgenda || '')}" ${isSelected ? 'checked' : ''} aria-label="Pilih surat ${escapeHtml(item.noAgenda || '')}">
         </td>
-        <td><strong>${item.noUrut || rowNum}</strong></td>
+        <td><strong>${escapeHtml(item.noUrut || rowNum)}</strong></td>
         <td>
           <span class="nomor-surat-badge" style="background: #e0f2fe; color: #0369a1;">${escapeHtml(item.noAgenda)}</span>
         </td>
@@ -4977,7 +5029,7 @@ function renderSuratMasukTable() {
         <td style="text-align: center;">${driveLinkHtml}</td>
         <td style="text-align: center;">
           <div class="action-buttons">
-            <button type="button" class="btn-table-action" title="Salin Nomor Agenda / Asal" onclick="copyText('${escapeQuotes(item.noAgenda)}')">
+            <button type="button" class="btn-table-action" title="Salin Nomor Agenda / Asal" data-copy="${escapeHtml(item.noAgenda || '')}" onclick="copyText(this.dataset.copy)">
               <i class="fa-solid fa-copy"></i>
             </button>
             <button type="button" class="btn-table-action btn-print-action" title="Cetak Lembar Disposisi & Agenda" onclick="openDirectPrint('${item.id}', 'masuk')">
@@ -5177,72 +5229,77 @@ async function postToAppsScript(payload) {
  * Otomatis sinkronkan semua surat lokal yang belum tersimpan ke Google Sheets
  */
 async function syncAllPendingItems() {
-  if (!state.appsScriptUrl) return;
+  if (!state.appsScriptUrl || state.isPendingSyncing) return;
+  state.isPendingSyncing = true;
 
-  const unsyncedMasuk = JSON.parse(localStorage.getItem("unsynced_surat_masuk") || "[]");
-  const unsyncedKeluar = JSON.parse(localStorage.getItem("unsynced_surat_keluar") || "[]");
+  try {
+    const unsyncedMasuk = JSON.parse(localStorage.getItem("unsynced_surat_masuk") || "[]");
+    const unsyncedKeluar = JSON.parse(localStorage.getItem("unsynced_surat_keluar") || "[]");
 
-  if (unsyncedMasuk.length === 0 && unsyncedKeluar.length === 0) return;
+    if (unsyncedMasuk.length === 0 && unsyncedKeluar.length === 0) return;
 
-  let syncedCount = 0;
+    let syncedCount = 0;
 
-  if (unsyncedMasuk.length > 0) {
-    const remaining = [];
-    for (const item of unsyncedMasuk) {
-      const payload = {
-        action: "create_surat_masuk",
-        no_urut: item.noUrut,
-        no_agenda: item.noAgenda,
-        tanggal_surat: item.tglSurat,
-        tanggal_diterima: item.tglMasuk,
-        perihal: item.perihal,
-        dari: item.dari,
-        kepada: item.kepada,
-        keterangan: item.keterangan || "",
-        kode_klasifikasi: item.kodeKlasifikasi || ""
-      };
-      const res = await postToAppsScript(payload);
-      if (res && res.success) {
-        syncedCount++;
-        item.isUnsynced = false;
-      } else {
-        remaining.push(item);
+    if (unsyncedMasuk.length > 0) {
+      const remaining = [];
+      for (const item of unsyncedMasuk) {
+        const payload = {
+          action: "create_surat_masuk",
+          no_urut: item.noUrut,
+          no_agenda: item.noAgenda,
+          tanggal_surat: item.tglSurat,
+          tanggal_diterima: item.tglMasuk,
+          perihal: item.perihal,
+          dari: item.dari,
+          kepada: item.kepada,
+          keterangan: item.keterangan || "",
+          kode_klasifikasi: item.kodeKlasifikasi || ""
+        };
+        const res = await postToAppsScript(payload);
+        if (res && res.success) {
+          syncedCount++;
+          item.isUnsynced = false;
+        } else {
+          remaining.push(item);
+        }
       }
+      safeLocalStorageSet("unsynced_surat_masuk", JSON.stringify(remaining));
     }
-    localStorage.setItem("unsynced_surat_masuk", JSON.stringify(remaining));
-  }
 
-  if (unsyncedKeluar.length > 0) {
-    const remaining = [];
-    for (const item of unsyncedKeluar) {
-      const payload = {
-        action: "create_surat_keluar",
-        no_urut: item.noAgenda,
-        kode_klasifikasi: item.kodeKlasifikasi,
-        nomor_urut: item.noAgenda,
-        bulan_romawi: item.bulanRomawi,
-        tahun: "2026",
-        tanggal_surat: item.tanggal,
-        perihal: item.perihal,
-        dari: item.dari,
-        kepada: item.kepada,
-        petugas: item.petugas,
-        keterangan: item.keterangan || ""
-      };
-      const res = await postToAppsScript(payload);
-      if (res && res.success) {
-        syncedCount++;
-        item.isUnsynced = false;
-      } else {
-        remaining.push(item);
+    if (unsyncedKeluar.length > 0) {
+      const remaining = [];
+      for (const item of unsyncedKeluar) {
+        const payload = {
+          action: "create_surat_keluar",
+          no_urut: item.noAgenda,
+          kode_klasifikasi: item.kodeKlasifikasi,
+          nomor_urut: item.noAgenda,
+          bulan_romawi: item.bulanRomawi,
+          tahun: "2026",
+          tanggal_surat: item.tanggal,
+          perihal: item.perihal,
+          dari: item.dari,
+          kepada: item.kepada,
+          petugas: item.petugas,
+          keterangan: item.keterangan || ""
+        };
+        const res = await postToAppsScript(payload);
+        if (res && res.success) {
+          syncedCount++;
+          item.isUnsynced = false;
+        } else {
+          remaining.push(item);
+        }
       }
+      safeLocalStorageSet("unsynced_surat_keluar", JSON.stringify(remaining));
     }
-    localStorage.setItem("unsynced_surat_keluar", JSON.stringify(remaining));
-  }
 
-  if (syncedCount > 0) {
-    showToast(`✅ Berhasil menyinkronkan ${syncedCount} surat tersimpan lokal langsung ke Google Spreadsheet!`, "success");
-    loadDataFromSpreadsheet().catch(() => { });
+    if (syncedCount > 0) {
+      showToast(`✅ Berhasil menyinkronkan ${syncedCount} surat tersimpan lokal langsung ke Google Spreadsheet!`, "success");
+      loadDataFromSpreadsheet().catch(() => { });
+    }
+  } finally {
+    state.isPendingSyncing = false;
   }
 }
 
@@ -5250,106 +5307,127 @@ async function handleCreateSuratKeluar(e) {
   e.preventDefault();
 
   const btnSubmit = document.getElementById("btnSubmitToSheets");
-  const origBtnContent = btnSubmit.innerHTML;
-  btnSubmit.disabled = true;
-  btnSubmit.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan & Mengunggah...`;
-
-  const selKode = document.getElementById("genKodeKlasifikasi");
-  const customKode = document.getElementById("genCustomKode");
-  const txtNoAgenda = document.getElementById("genNomorUrut");
-  const dtTgl = document.getElementById("genTanggalSurat");
-  const txtPerihal = document.getElementById("genPerihal");
-  const txtKepada = document.getElementById("genKepada");
-  const txtDari = document.getElementById("genDari");
-  const txtPetugas = document.getElementById("genPetugas");
-  const txtKet = document.getElementById("genKeterangan");
-
-  let kode = selKode.value === "custom" ? customKode.value.trim() : selKode.value;
-  let noAgenda = txtNoAgenda.value.trim() || state.nextKeluarAgenda || "609";
-
-  let romanMonth = "X";
-  let tahun = "2026";
-  if (dtTgl.value) {
-    const parts = dtTgl.value.split("-");
-    tahun = parts[0];
-    romanMonth = ROMAN_MONTHS[parseInt(parts[1], 10) - 1] || "X";
+  const origBtnContent = btnSubmit ? btnSubmit.innerHTML : "";
+  if (btnSubmit) {
+    if (btnSubmit.disabled) return;
+    btnSubmit.disabled = true;
+    btnSubmit.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan & Mengunggah...`;
   }
 
-  const fullNumber = `${kode}/${noAgenda}/SMA YWKA/TU/${romanMonth}/${tahun}`.replace(/\/{2,}/g, "/");
+  try {
+    const selKode = document.getElementById("genKodeKlasifikasi");
+    const customKode = document.getElementById("genCustomKode");
+    const txtNoAgenda = document.getElementById("genNomorUrut");
+    const dtTgl = document.getElementById("genTanggalSurat");
+    const txtPerihal = document.getElementById("genPerihal");
+    const txtKepada = document.getElementById("genKepada");
+    const txtDari = document.getElementById("genDari");
+    const txtPetugas = document.getElementById("genPetugas");
+    const txtKet = document.getElementById("genKeterangan");
 
-  // Baca file staged jika ada
-  let fileBase64 = "";
-  let fileName = "";
-  let fileMime = "";
-  if (state.stagedFileKeluar) {
-    try {
-      fileBase64 = await readFileAsBase64(state.stagedFileKeluar);
-      fileMime = state.stagedFileKeluar.type;
-      fileName = formatStandardDriveFileName({
-        no: noAgenda,
-        perihal: txtPerihal.value.trim(),
-        origFileName: state.stagedFileKeluar.name,
-        mimeType: fileMime
-      });
-    } catch (err) {
-      console.warn("Gagal membaca file upload:", err);
+    let kode = selKode.value === "custom" ? customKode.value.trim() : selKode.value;
+    let noAgenda = txtNoAgenda.value.trim() || state.nextKeluarAgenda || "609";
+
+    let romanMonth = "X";
+    let tahun = "2026";
+    if (dtTgl.value) {
+      const parts = dtTgl.value.split("-");
+      tahun = parts[0];
+      romanMonth = ROMAN_MONTHS[parseInt(parts[1], 10) - 1] || "X";
     }
-  }
 
-  // No. Urut mengikuti No. Agenda sesuai permintaan pengguna!
-  const formattedTanggal = formatDateIndo(dtTgl.value);
+    const fullNumber = `${kode}/${noAgenda}/SMA YWKA/TU/${romanMonth}/${tahun}`.replace(/\/{2,}/g, "/");
 
-  const payload = {
-    action: "create_surat_keluar",
-    no_agenda: noAgenda,
-    no_urut: noAgenda,
-    kode_klasifikasi: kode,
-    nomor_urut: noAgenda,
-    bulan_romawi: romanMonth,
-    tahun: tahun,
-    tanggal_surat: formattedTanggal,
-    perihal: txtPerihal.value.trim(),
-    dari: txtDari.value.trim(),
-    kepada: txtKepada.value.trim(),
-    petugas: txtPetugas.value.trim(),
-    keterangan: txtKet.value.trim(),
-    fileBase64: fileBase64,
-    fileName: fileName,
-    fileMime: fileMime
-  };
+    // Baca file staged jika ada
+    let fileBase64 = "";
+    let fileName = "";
+    let fileMime = "";
+    if (state.stagedFileKeluar) {
+      if (!validateUploadFileSize(state.stagedFileKeluar)) {
+        if (btnSubmit) {
+          btnSubmit.disabled = false;
+          btnSubmit.innerHTML = origBtnContent;
+        }
+        return;
+      }
+      try {
+        fileBase64 = await readFileAsBase64(state.stagedFileKeluar);
+        fileMime = state.stagedFileKeluar.type;
+        fileName = formatStandardDriveFileName({
+          no: noAgenda,
+          perihal: txtPerihal.value.trim(),
+          origFileName: state.stagedFileKeluar.name,
+          mimeType: fileMime
+        });
+      } catch (err) {
+        console.warn("Gagal membaca file upload:", err);
+      }
+    }
 
-  const newItem = {
-    id: "K-" + Date.now(),
-    noUrut: noAgenda, // No. Urut mengikuti No. Agenda
-    status: true,
-    isUnsynced: !state.appsScriptUrl,
-    kodeKlasifikasi: kode,
-    noAgenda: noAgenda,
-    nomorLengkap: fullNumber,
-    bulanRomawi: romanMonth,
-    tanggal: formattedTanggal,
-    perihal: payload.perihal,
-    dari: payload.dari,
-    kepada: payload.kepada,
-    petugas: payload.petugas,
-    keterangan: payload.keterangan,
-    lampiran: fileName ? "Tersimpan di Drive (" + fileName + ")" : "Surat Keluar",
-    driveUrl: ""
-  };
+    // No. Urut mengikuti No. Agenda sesuai permintaan pengguna!
+    const formattedTanggal = formatDateIndo(dtTgl.value);
 
-  // Jika URL Apps Script belum diisi di browser ini, munculkan modal peringatan agar user tahu
-  if (!state.appsScriptUrl) {
-    state.pendingKeluarData = { payload, newItem, origBtnContent };
-    const modalPrompt = document.getElementById("modalAppsScriptPrompt");
-    if (modalPrompt) {
+    const payload = {
+      action: "create_surat_keluar",
+      no_agenda: noAgenda,
+      no_urut: noAgenda,
+      kode_klasifikasi: kode,
+      nomor_urut: noAgenda,
+      bulan_romawi: romanMonth,
+      tahun: tahun,
+      tanggal_surat: formattedTanggal,
+      perihal: txtPerihal.value.trim(),
+      dari: txtDari.value.trim(),
+      kepada: txtKepada.value.trim(),
+      petugas: txtPetugas.value.trim(),
+      keterangan: txtKet.value.trim(),
+      fileBase64: fileBase64,
+      fileName: fileName,
+      fileMime: fileMime
+    };
+
+    const newItem = {
+      id: "K-" + Date.now(),
+      noUrut: noAgenda, // No. Urut mengikuti No. Agenda
+      status: false,
+      isUnsynced: !state.appsScriptUrl,
+      kodeKlasifikasi: kode,
+      noAgenda: noAgenda,
+      nomorLengkap: fullNumber,
+      bulanRomawi: romanMonth,
+      tanggal: formattedTanggal,
+      perihal: payload.perihal,
+      dari: payload.dari,
+      kepada: payload.kepada,
+      petugas: payload.petugas,
+      keterangan: payload.keterangan,
+      lampiran: fileName ? "Tersimpan di Drive (" + fileName + ")" : "Surat Keluar",
+      driveUrl: ""
+    };
+
+    // Jika URL Apps Script belum diisi di browser ini, munculkan modal peringatan agar user tahu
+    if (!state.appsScriptUrl) {
+      state.pendingKeluarData = { payload, newItem, origBtnContent };
+      const modalPrompt = document.getElementById("modalAppsScriptPrompt");
+      if (modalPrompt) {
+        if (btnSubmit) {
+          btnSubmit.disabled = false;
+          btnSubmit.innerHTML = origBtnContent;
+        }
+        modalPrompt.classList.add("show");
+        return;
+      }
+    }
+
+    await executeSaveSuratKeluar(payload, newItem, origBtnContent);
+  } catch (err) {
+    console.error("Error creating surat keluar:", err);
+    showToast("Terjadi kesalahan saat memproses surat keluar: " + err.message, "error");
+    if (btnSubmit) {
       btnSubmit.disabled = false;
       btnSubmit.innerHTML = origBtnContent;
-      modalPrompt.classList.add("show");
-      return;
     }
   }
-
-  await executeSaveSuratKeluar(payload, newItem, origBtnContent);
 }
 
 /**
@@ -5415,16 +5493,16 @@ async function executeSaveSuratKeluar(payload, newItem, origBtnContent) {
   if (newItem.isUnsynced) {
     const unsyncedList = JSON.parse(localStorage.getItem("unsynced_surat_keluar") || "[]");
     unsyncedList.unshift(newItem);
-    localStorage.setItem("unsynced_surat_keluar", JSON.stringify(unsyncedList));
+    safeLocalStorageSet("unsynced_surat_keluar", JSON.stringify(unsyncedList));
   } else {
     const unsyncedList = JSON.parse(localStorage.getItem("unsynced_surat_keluar") || "[]");
     const updated = unsyncedList.filter(x => !(x.noAgenda === newItem.noAgenda && x.perihal === newItem.perihal));
-    localStorage.setItem("unsynced_surat_keluar", JSON.stringify(updated));
+    safeLocalStorageSet("unsynced_surat_keluar", JSON.stringify(updated));
   }
 
   // Tambahkan ke state utama di posisi paling atas
   state.suratKeluar.unshift(newItem);
-  localStorage.setItem("cache_surat_keluar_2026", JSON.stringify(state.suratKeluar));
+  safeLocalStorageSet("cache_surat_keluar_2026", JSON.stringify(state.suratKeluar));
 
   if (btnSubmit) {
     btnSubmit.disabled = false;
@@ -5575,6 +5653,13 @@ async function handleCreateSuratMasuk(e) {
     let fileName = "";
     let fileMime = "";
     if (state.stagedFileMasuk) {
+      if (!validateUploadFileSize(state.stagedFileMasuk)) {
+        if (btnSubmit) {
+          btnSubmit.disabled = false;
+          btnSubmit.innerHTML = origBtnContent || `<i class="fa-solid fa-floppy-disk"></i> Simpan Surat Masuk`;
+        }
+        return;
+      }
       try {
         const wmDate = formattedTglTerima || tglTerima || formattedTglSurat || tglSurat || "";
         const fileToUpload = await addWatermarkToPdfFile(state.stagedFileMasuk, inNoUrut, wmDate);
@@ -5683,12 +5768,12 @@ async function executeSaveSuratMasuk(payload, newItem, origBtnContent) {
   if (newItem.isUnsynced) {
     const unsyncedList = JSON.parse(localStorage.getItem("unsynced_surat_masuk") || "[]");
     unsyncedList.unshift(newItem);
-    localStorage.setItem("unsynced_surat_masuk", JSON.stringify(unsyncedList));
+    safeLocalStorageSet("unsynced_surat_masuk", JSON.stringify(unsyncedList));
   }
 
   state.suratMasuk.push(newItem);
   state.suratMasuk.sort((a, b) => (parseInt(a.noUrut, 10) || 0) - (parseInt(b.noUrut, 10) || 0));
-  localStorage.setItem("cache_surat_masuk_2026", JSON.stringify(state.suratMasuk));
+  safeLocalStorageSet("cache_surat_masuk_2026", JSON.stringify(state.suratMasuk));
 
   const modalMasuk = document.getElementById("modalSuratMasuk");
   if (modalMasuk) modalMasuk.classList.remove("show");
@@ -6340,7 +6425,7 @@ function executePrintAttachedFile() {
   const embedUrl = getGoogleDriveEmbedUrl(rawUrl);
   const match = String(rawUrl).match(/\/d\/([a-zA-Z0-9_-]+)/) || String(rawUrl).match(/[?&]id=([a-zA-Z0-9_-]+)/);
   const fileId = match ? match[1] : null;
-  const targetUrl = fileId ? "https://drive.google.com/file/d/$fileId/view" : rawUrl;
+  const targetUrl = fileId ? `https://drive.google.com/file/d/${encodeURIComponent(fileId)}/view` : rawUrl;
   const printWin = window.open(targetUrl, "_blank");
   if (printWin) {
     printWin.focus();
@@ -6391,9 +6476,11 @@ function changeMasukPage(newPage) {
   renderSuratMasukTable();
 }
 
-function copyText(txt) {
-  navigator.clipboard.writeText(txt);
-  showToast(`Tersalin: ${txt}`, "success");
+function copyText(txt, customMsg) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(txt).catch(() => { });
+  }
+  showToast(customMsg || `Tersalin: ${txt}`, "success");
 }
 
 // Proteksi OWASP CSV / Excel Formula Injection (CWE-1236)
@@ -6425,7 +6512,7 @@ function exportToCsv(dataArray, filename) {
   a.href = url;
   a.download = filename;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
   showToast(`File ${filename} berhasil diunduh!`, "success");
 }
 
@@ -6489,7 +6576,12 @@ function escapeHtml(str) {
 
 function escapeQuotes(str) {
   if (!str) return "";
-  return String(str).replace(/'/g, "\\'");
+  return String(str)
+    .replace(/\\/g, "\\\\")
+    .replace(/'/g, "\\'")
+    .replace(/"/g, "&quot;")
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n");
 }
 
 /**
@@ -6925,28 +7017,31 @@ async function executeBatchDeleteKeluar() {
           delete_all_matching: true,
           id: id
         };
-        await fetch(state.appsScriptUrl, {
+        const res = await fetch(state.appsScriptUrl, {
           method: "POST",
           headers: { "Content-Type": "text/plain" },
           body: JSON.stringify(payloadData)
         });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const resJson = await res.json();
+        if (resJson && resJson.status !== "success") {
+          throw new Error(resJson.message || "Gagal menghapus di Spreadsheet");
+        }
       }
       successCount++;
+      state.suratKeluar = state.suratKeluar.filter(k => k.id !== id);
     } catch (err) {
       console.warn("Gagal hapus surat keluar di Apps Script:", id, err);
       failCount++;
     }
-
-    // Hapus dari state lokal
-    state.suratKeluar = state.suratKeluar.filter(k => k.id !== id);
   }
 
   // Update localStorage cache
-  localStorage.setItem("cache_surat_keluar_2026", JSON.stringify(state.suratKeluar));
+  safeLocalStorageSet("cache_surat_keluar_2026", JSON.stringify(state.suratKeluar));
 
   const unsyncedList = JSON.parse(localStorage.getItem("unsynced_surat_keluar") || "[]");
   const updatedUnsynced = unsyncedList.filter(k => !selectedIds.includes(k.id));
-  localStorage.setItem("unsynced_surat_keluar", JSON.stringify(updatedUnsynced));
+  safeLocalStorageSet("unsynced_surat_keluar", JSON.stringify(updatedUnsynced));
 
   state.selectedKeluarIds.clear();
 
@@ -6960,7 +7055,11 @@ async function executeBatchDeleteKeluar() {
   updateBatchKeluarBar();
   updateCheckAllKeluarState();
 
-  showToast(`✅ Berhasil menghapus ${successCount} surat keluar dari sistem & spreadsheet!`, "success");
+  if (failCount > 0) {
+    showToast(`⚠️ ${successCount} surat dihapus, ${failCount} gagal dihapus dari Spreadsheet.`, "warning");
+  } else {
+    showToast(`✅ Berhasil menghapus ${successCount} surat keluar dari sistem & spreadsheet!`, "success");
+  }
 }
 
 /**
@@ -6985,14 +7084,14 @@ async function executeRapikanBarisKeluar() {
 
     const res = await postToAppsScript({ action: "auto_fix_keluar" });
 
-    if (res && res.status === "success") {
-      showToast(`✅ ${res.message || "Baris Spreadsheet Surat Keluar berhasil dirapikan!"}`, "success");
-      await loadAllDataFromSpreadsheet();
+    if (res && res.success) {
+      showToast(`✅ ${res.data?.message || "Baris Spreadsheet Surat Keluar berhasil dirapikan!"}`, "success");
+      await loadDataFromSpreadsheet();
     } else if (res && res.message && (res.message.includes("Aksi tidak dikenal") || res.message.includes("not recognized"))) {
       showAppsScriptUpdateGuidance();
     } else {
       showToast(res?.message || "Pemeriksaan baris selesai.", "info");
-      await loadAllDataFromSpreadsheet();
+      await loadDataFromSpreadsheet();
     }
   } catch (err) {
     console.warn("Gagal merapikan baris via Apps Script:", err);
@@ -7463,7 +7562,8 @@ function renderBatchKeluarModalList() {
     } else if (entry.status === 'success') {
       statusCol = `<span class="badge" style="background:#dcfce7; color:#166534; font-size:11px;"><i class="fa-solid fa-circle-check"></i> Selesai</span>`;
     } else if (entry.status === 'error') {
-      statusCol = `<span class="badge" style="background:#fee2e2; color:#dc2626; font-size:11px;" title="${escapeHtml(entry.errorMsg || 'Gagal')}"><i class="fa-solid fa-circle-exclamation"></i> Gagal</span>`;
+      statusCol = `<span class="badge" style="background:#fee2e2; color:#dc2626; font-size:11px;" title="${escapeHtml(entry.errorMsg || 'Gagal')}"><i class="fa-solid fa-circle-exclamation"></i> Gagal</span>` +
+        (entry.errorMsg ? `<div style="font-size:10px; color:#dc2626; margin-top:3px; max-width:140px; line-height:1.2;">${escapeHtml(entry.errorMsg)}</div>` : '');
     } else {
       statusCol = `<span class="badge" style="background:#f1f5f9; color:#64748b; font-size:11px;">Menunggu</span>`;
     }
@@ -7756,6 +7856,12 @@ async function executeBatchUploadKeluar() {
     if (progressDetail) progressDetail.textContent = `No. Agenda ${entry.noAgenda || '-'}: ${entry.perihal || entry.file.name}`;
 
     try {
+      if (!validateUploadFileSize(entry.file)) {
+        entry.status = 'error';
+        entry.errorMsg = "Ukuran berkas melebihi 20 MB";
+        failCount++;
+        continue;
+      }
       const fileBase64 = await readFileAsBase64(entry.file);
 
       if (entry.isExisting) {
@@ -7803,7 +7909,7 @@ async function executeBatchUploadKeluar() {
         const formattedTanggal = formatDateIndo(entry.tglSurat);
         const finalAgenda = String(entry.noAgenda).trim();
         const finalKode = entry.kodeKlasifikasi || "421.3";
-        const fullNumber = `${finalKode}/${finalAgenda}/SMA YWKA TU/ ${romanMonth} /${tahun}`;
+        const fullNumber = `${finalKode}/${finalAgenda}/SMA YWKA/TU/${romanMonth}/${tahun}`.replace(/\/{2,}/g, "/");
 
         const perihalBatchKeluar = entry.perihal || entry.file.name.replace(/\.[^/.]+$/, "");
         const formattedNewKeluarFileName = formatStandardDriveFileName({
@@ -8170,7 +8276,7 @@ function openBatchUploadModalMasuk(targetIds = null) {
     globalTgl.value = new Date().toISOString().split("T")[0];
   }
 
-  if (targetIds && targetIds.length > 0) {
+  if (Array.isArray(targetIds) && targetIds.length > 0) {
     // Mode Pasangkan Berkas ke Surat Terpilih
     state.batchMasukMode = "match";
     const selectedItems = targetIds.map(id => state.suratMasuk.find(m => m.id === id)).filter(Boolean);
@@ -8191,28 +8297,11 @@ function openBatchUploadModalMasuk(targetIds = null) {
       isScanningPdf: false,
       errorMsg: ''
     }));
-  } else if (state.selectedMasukIds && state.selectedMasukIds.size > 0) {
-    state.batchMasukMode = "match";
-    const selectedItems = Array.from(state.selectedMasukIds).map(id => state.suratMasuk.find(m => m.id === id)).filter(Boolean);
-    state.batchMasukItems = selectedItems.map(item => ({
-      id: "BM-EXISTING-" + item.id,
-      isExisting: true,
-      existingItem: item,
-      noUrut: item.noUrut || "",
-      noAgenda: item.noAgenda || "",
-      perihal: item.perihal || "",
-      dari: item.dari || "LAIN-LAIN",
-      tglSurat: item.tglSurat || new Date().toISOString().split("T")[0],
-      tglTerima: item.tglMasuk || new Date().toISOString().split("T")[0],
-      disposisi: item.keterangan || "",
-      kodeKlasifikasi: item.kodeKlasifikasi || "",
-      file: null,
-      status: 'idle',
-      isScanningPdf: false,
-      errorMsg: ''
-    }));
   } else {
-    // Mode Entri Baru
+    // Mode Entri Baru (Header Batch Upload)
+    if (state.batchMasukMode === "match") {
+      state.batchMasukItems = [];
+    }
     state.batchMasukMode = "new";
     if (!state.batchMasukItems) state.batchMasukItems = [];
   }
@@ -8291,7 +8380,17 @@ function handleBatchMasukFiles(fileList) {
 
     // 2. Jika tidak, tambahkan sebagai entri Surat Masuk baru
     const parsed = parseFileNameForSuratMasuk(file.name);
-    const assignedUrut = baseNoUrut + addedNewCount;
+    let assignedUrut = baseNoUrut + addedNewCount;
+    const occupiedUruts = new Set(
+      state.suratMasuk.map(m => parseInt(m.noUrut, 10)).filter(n => !isNaN(n))
+    );
+    state.batchMasukItems.forEach(b => {
+      const bn = parseInt(b.noUrut, 10);
+      if (!isNaN(bn)) occupiedUruts.add(bn);
+    });
+    while (occupiedUruts.has(assignedUrut)) {
+      assignedUrut++;
+    }
     const isPdf = (file.type === "application/pdf" || (file.name && file.name.toLowerCase().endsWith(".pdf")));
 
     const newEntry = {
@@ -8541,7 +8640,8 @@ function renderBatchMasukModalList() {
     } else if (entry.status === 'success') {
       statusCol = `<span class="badge" style="background:#dcfce7; color:#166534; font-size:11px;"><i class="fa-solid fa-circle-check"></i> Selesai</span>`;
     } else if (entry.status === 'error') {
-      statusCol = `<span class="badge" style="background:#fee2e2; color:#dc2626; font-size:11px;" title="${escapeHtml(entry.errorMsg || 'Gagal')}"><i class="fa-solid fa-circle-exclamation"></i> Gagal</span>`;
+      statusCol = `<span class="badge" style="background:#fee2e2; color:#dc2626; font-size:11px;" title="${escapeHtml(entry.errorMsg || 'Gagal')}"><i class="fa-solid fa-circle-exclamation"></i> Gagal</span>` +
+        (entry.errorMsg ? `<div style="font-size:10px; color:#dc2626; margin-top:3px; max-width:140px; line-height:1.2;">${escapeHtml(entry.errorMsg)}</div>` : '');
     } else {
       statusCol = `<span class="badge" style="background:#f1f5f9; color:#64748b; font-size:11px;">Menunggu</span>`;
     }
@@ -8708,6 +8808,12 @@ async function executeBatchUploadMasuk() {
     if (progressDetail) progressDetail.textContent = `No. ${entry.noUrut || '-'}: ${entry.perihal || entry.file.name}`;
 
     try {
+      if (!validateUploadFileSize(entry.file)) {
+        entry.status = 'error';
+        entry.errorMsg = "Ukuran berkas melebihi 20 MB";
+        failCount++;
+        continue;
+      }
       // Surat Masuk: sisipkan watermark No. Urut + Tanggal Diterima ke berkas PDF sebelum upload
       const wmDate = entry.tglTerima || entry.tglMasuk || entry.tglSurat || "";
       const fileForUpload = await addWatermarkToPdfFile(entry.file, entry.noUrut, wmDate);
@@ -8725,6 +8831,9 @@ async function executeBatchUploadMasuk() {
           action: "upload_lampiran_masuk",
           no_agenda: entry.noAgenda,
           no_urut: entry.noUrut,
+          row_index: entry.existingItem?.rowIndex || -1,
+          perihal: entry.perihal || entry.existingItem?.perihal || "",
+          old_drive_url: entry.existingItem?.driveUrl || "",
           fileName: formattedMasukFileName,
           fileBase64: fileBase64,
           fileMime: entry.file.type || "application/pdf"
@@ -8733,15 +8842,16 @@ async function executeBatchUploadMasuk() {
         if (res && res.success && res.data && res.data.drive_file_url) {
           entry.status = 'success';
           const dUrl = res.data.drive_file_url;
-          const target = state.suratMasuk.find(m => m.id === entry.existingItem?.id || (m.noAgenda && m.noAgenda === entry.noAgenda));
+          const target = state.suratMasuk.find(m => m.id === entry.existingItem?.id || (m.noUrut && String(m.noUrut) === String(entry.noUrut)));
           if (target) {
             target.driveUrl = dUrl;
             target.lampiran = dUrl;
+            target.status = true;
           }
           successCount++;
         } else {
           entry.status = 'error';
-          entry.errorMsg = res?.message || "Gagal mengunggah ke Drive";
+          entry.errorMsg = res?.message || "Gagal mengunggah ke Drive & Spreadsheet";
           failCount++;
         }
       } else {
@@ -8785,7 +8895,9 @@ async function executeBatchUploadMasuk() {
 
             const newItem = {
               id: "M-" + Date.now() + "-" + Math.random().toString(36).substring(2, 6),
+              rowIndex: res.data?.target_row || undefined,
               noUrut: newUrut,
+              status: Boolean(newDriveUrl),
               isUnsynced: false,
               noAgenda: payload.no_agenda,
               tglSurat: payload.tanggal_surat,
@@ -8812,6 +8924,7 @@ async function executeBatchUploadMasuk() {
           const newItem = {
             id: "M-" + Date.now() + "-" + Math.random().toString(36).substring(2, 6),
             noUrut: newUrut,
+            status: false,
             isUnsynced: true,
             noAgenda: payload.no_agenda,
             tglSurat: payload.tanggal_surat,
@@ -8828,7 +8941,7 @@ async function executeBatchUploadMasuk() {
           state.suratMasuk.sort((a, b) => (parseInt(a.noUrut, 10) || 0) - (parseInt(b.noUrut, 10) || 0));
           const unsyncedList = JSON.parse(localStorage.getItem("unsynced_surat_masuk") || "[]");
           unsyncedList.push(newItem);
-          localStorage.setItem("unsynced_surat_masuk", JSON.stringify(unsyncedList));
+          safeLocalStorageSet("unsynced_surat_masuk", JSON.stringify(unsyncedList));
           successCount++;
         }
       }
@@ -8848,7 +8961,7 @@ async function executeBatchUploadMasuk() {
   if (progressDetail) progressDetail.textContent = `${successCount} berkas berhasil diunggah & dicatat${failCount > 0 ? `, ${failCount} gagal` : ''}.`;
 
   // Simpan cache lokal
-  localStorage.setItem("cache_surat_masuk_2026", JSON.stringify(state.suratMasuk));
+  safeLocalStorageSet("cache_surat_masuk_2026", JSON.stringify(state.suratMasuk));
 
   // Perbarui UI tabel & dashboard
   filterSuratMasukData();
@@ -8860,9 +8973,13 @@ async function executeBatchUploadMasuk() {
 
   if (successCount > 0) {
     showToast(`✅ Berhasil mengunggah & mencatat ${successCount} berkas surat masuk ke Spreadsheet & Google Drive!`, "success");
+    if (state.appsScriptUrl) {
+      loadDataFromSpreadsheet().catch(err => console.warn("Sync update setelah batch upload masuk:", err));
+    }
   }
   if (failCount > 0) {
-    showToast(`⚠️ Ada ${failCount} berkas yang gagal diunggah. Silakan periksa kembali berkas tersebut.`, "warning");
+    const firstErr = state.batchMasukItems.find(b => b.status === 'error' && b.errorMsg)?.errorMsg;
+    showToast(`⚠️ Ada ${failCount} berkas gagal diunggah${firstErr ? `: ${firstErr}` : '. Silakan periksa kembali.'}`, "warning");
   }
 }
 window.executeBatchUploadMasuk = executeBatchUploadMasuk;
@@ -9297,12 +9414,18 @@ async function executeBatchEditKeluar() {
       };
 
       try {
-        await fetch(state.appsScriptUrl, {
+        const res = await fetch(state.appsScriptUrl, {
           method: "POST",
           headers: { "Content-Type": "text/plain" },
           body: JSON.stringify(singlePayload)
         });
-        updatedCount++;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const resJson = await res.json();
+        if (resJson && resJson.status === "success") {
+          updatedCount++;
+        } else {
+          console.warn(`Gagal memperbarui agenda ${u.no_agenda}:`, resJson?.message);
+        }
       } catch (e) {
         console.warn(`Gagal memperbarui agenda ${u.no_agenda}:`, e);
       }
@@ -9355,7 +9478,7 @@ async function executeBatchEditKeluar() {
   });
 
   // Simpan ke cache lokal
-  localStorage.setItem("cache_surat_keluar_2026", JSON.stringify(state.suratKeluar));
+  safeLocalStorageSet("cache_surat_keluar_2026", JSON.stringify(state.suratKeluar));
 
   // Perbarui UI
   filterSuratKeluarData();
@@ -9436,7 +9559,7 @@ async function handleSyncDriveToSpreadsheet(triggerBtn = null) {
       }
 
       // 3. Muat ulang data live dari Google Sheets
-      await loadLiveSheetData();
+      await loadDataFromSpreadsheet();
 
       // 4. Render ulang tabel & dashboard
       filterSuratKeluarData();
@@ -9528,12 +9651,13 @@ function openDeleteModalMasuk(id) {
   if (targetTypeInput) targetTypeInput.value = "masuk";
   if (title) title.innerHTML = `<i class="fa-solid fa-triangle-exclamation" style="color: #e11d48;"></i> Konfirmasi Hapus Surat Masuk`;
   if (prompt) prompt.textContent = "Apakah Anda yakin ingin menghapus data surat masuk ini?";
-  if (note) note.innerHTML = `<i class="fa-solid fa-circle-info"></i> Baris spesifik pada Sheet SURAT MASUK 2026 di Spreadsheet akan dihapus dan data lokal browser akan dibersihkan.`;
+  if (note) note.innerHTML = `<i class="fa-solid fa-circle-info"></i> Isi data pada Sheet SURAT MASUK 2026 (sesuai No. Agenda / No. Urut) akan dikosongkan tanpa menggeser nomor urut tabel, dan file Google Drive sesuai link akan dipindahkan ke Sampah.`;
   if (targetIdInput) targetIdInput.value = item.id;
-  if (targetAgendaInput) targetAgendaInput.value = item.noAgenda || item.noUrut || "";
+  if (targetAgendaInput) targetAgendaInput.value = item.noAgenda || "";
   if (targetRowIndexInput) {
     targetRowIndexInput.value = item.rowIndex || (item.id && item.id.startsWith("M-") ? item.id.replace("M-", "") : "");
     targetRowIndexInput.dataset.duplicateRowIndices = JSON.stringify(item.duplicateRowIndices || []);
+    targetRowIndexInput.dataset.driveUrl = item.driveUrl || (hasDriveFileAttached(item) ? getDriveLinkHref(item, "masuk") : "");
   }
   if (targetUrutInput) targetUrutInput.value = item.noUrut || "";
   if (agendaText) agendaText.textContent = item.noUrut ? `Urut #${item.noUrut}` : "-";
@@ -9556,7 +9680,7 @@ async function handleExecuteDeleteRow() {
   const btnExec = document.getElementById("btnExecuteDeleteRow");
   const modal = document.getElementById("modalConfirmDelete");
 
-  if (!targetId && !targetAgenda) {
+  if (!targetId && !targetAgenda && !targetUrut) {
     showToast("Data target hapus tidak valid!", "error");
     return;
   }
@@ -9569,56 +9693,63 @@ async function handleExecuteDeleteRow() {
     dupIndices = [parseInt(targetRowIndex, 10)];
   }
 
+  const isMasuk = (targetType === "masuk");
+  const matchedItem = isMasuk
+    ? state.suratMasuk.find(m => m.id === targetId)
+    : state.suratKeluar.find(s => s.id === targetId);
+  const driveUrl = targetRowIndexInput?.dataset?.driveUrl ||
+    (matchedItem ? (matchedItem.driveUrl || (hasDriveFileAttached(matchedItem) ? matchedItem.lampiran : "")) : "");
+
   const origBtnHtml = btnExec.innerHTML;
   btnExec.disabled = true;
   btnExec.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Menghapus...`;
 
-  const isMasuk = (targetType === "masuk");
-
   try {
     if (state.appsScriptUrl) {
-      try {
-        const payloadData = {
-          action: isMasuk ? "delete_surat_masuk" : "delete_surat_keluar",
-          no_agenda: targetAgenda,
-          no_urut: targetUrut || "",
-          row_index: targetRowIndex ? parseInt(targetRowIndex, 10) : -1,
-          row_indices: dupIndices,
-          delete_all_matching: true,
-          id: targetId
-        };
-        await fetch(state.appsScriptUrl, {
-          method: "POST",
-          headers: { "Content-Type": "text/plain" },
-          body: JSON.stringify(payloadData)
-        });
-      } catch (scriptErr) {
-        console.warn("Apps Script delete error (melanjutkan hapus lokal):", scriptErr);
+      const payloadData = {
+        action: isMasuk ? "delete_surat_masuk" : "delete_surat_keluar",
+        no_agenda: targetAgenda || "",
+        no_urut: targetUrut || "",
+        row_index: targetRowIndex ? parseInt(targetRowIndex, 10) : -1,
+        row_indices: dupIndices,
+        drive_url: driveUrl,
+        delete_all_matching: !isMasuk,
+        id: targetId
+      };
+      const res = await postToAppsScript(payloadData);
+      if (!res || !res.success) {
+        const msg = res?.message || "Gagal menghapus di Spreadsheet";
+        showToast(`⚠️ Gagal menghapus di Spreadsheet: ${msg}`, "error");
+        return;
       }
     }
 
     if (isMasuk) {
-      // Hapus dari state berdasarkan targetId ATAU nomor agenda yang sama persis
+      // Hapus dari state berdasarkan targetId atau kecocokan tepat noUrut + noAgenda
       state.suratMasuk = state.suratMasuk.filter(m => {
         if (m.id === targetId) return false;
-        if (targetAgenda && targetAgenda !== "-" && m.noAgenda === targetAgenda) return false;
+        if (targetAgenda && targetAgenda !== "-" && targetUrut && m.noAgenda === targetAgenda && String(m.noUrut) === String(targetUrut)) return false;
         return true;
       });
-      localStorage.setItem("cache_surat_masuk_2026", JSON.stringify(state.suratMasuk));
+      if (state.selectedMasukIds && targetId) {
+        state.selectedMasukIds.delete(targetId);
+      }
+      safeLocalStorageSet("cache_surat_masuk_2026", JSON.stringify(state.suratMasuk));
 
       const unsyncedList = JSON.parse(localStorage.getItem("unsynced_surat_masuk") || "[]");
       const updatedUnsynced = unsyncedList.filter(m => {
         if (m.id === targetId) return false;
-        if (targetAgenda && targetAgenda !== "-" && m.noAgenda === targetAgenda) return false;
+        if (targetAgenda && targetAgenda !== "-" && targetUrut && m.noAgenda === targetAgenda && String(m.noUrut) === String(targetUrut)) return false;
         return true;
       });
-      localStorage.setItem("unsynced_surat_masuk", JSON.stringify(updatedUnsynced));
+      safeLocalStorageSet("unsynced_surat_masuk", JSON.stringify(updatedUnsynced));
 
       filterSuratMasukData();
       updateDashboardUI();
+      updateBatchMasukBar();
 
       if (modal) modal.classList.remove("show");
-      showToast(`✅ Data surat masuk berhasil dihapus bersih!`, "success");
+      showToast(`✅ Isi data surat masuk & berkas Google Drive terkait berhasil dihapus bersih!`, "success");
     } else {
       state.suratKeluar = state.suratKeluar.filter(s => {
         if (s.id === targetId) return false;
@@ -9786,9 +9917,9 @@ function openEditModalKeluar(id) {
 
   if (curFile) {
     const hasDrive = hasDriveFileAttached(item);
-    const driveHref = getDriveLinkHref(item, "keluar");
+    const driveHref = escapeHtml(getDriveLinkHref(item, "keluar"));
     curFile.innerHTML = hasDrive
-      ? `<a href="${driveHref}" target="_blank" class="text-emerald font-bold"><i class="fa-brands fa-google-drive"></i> Berkas Drive Tersedia</a>`
+      ? `<a href="${driveHref}" target="_blank" rel="noopener noreferrer" class="text-emerald font-bold"><i class="fa-brands fa-google-drive"></i> Berkas Drive Tersedia</a>`
       : `<span style="color: #64748b;">${escapeHtml(item.lampiran || "Belum ada berkas")}</span>`;
   }
   if (fileInput) fileInput.value = "";
@@ -9850,8 +9981,15 @@ async function handleExecuteEditSuratKeluar(e) {
   let fileMime = "";
   const existingKeluar = state.suratKeluar[itemIndex];
   if (fileInput && fileInput.files && fileInput.files[0]) {
+    const file = fileInput.files[0];
+    if (!validateUploadFileSize(file)) {
+      if (btnSubmit) {
+        btnSubmit.disabled = false;
+        btnSubmit.innerHTML = origBtnHtml;
+      }
+      return;
+    }
     try {
-      const file = fileInput.files[0];
       fileBase64 = await readFileAsBase64(file);
       fileMime = file.type || "application/pdf";
       fileName = formatStandardDriveFileName({
@@ -10032,9 +10170,9 @@ function openEditModalMasuk(id) {
 
   if (curFile) {
     const hasDrive = hasDriveFileAttached(item);
-    const driveHref = getDriveLinkHref(item, "masuk");
+    const driveHref = escapeHtml(getDriveLinkHref(item, "masuk"));
     curFile.innerHTML = hasDrive
-      ? `<a href="${driveHref}" target="_blank" class="text-emerald font-bold"><i class="fa-brands fa-google-drive"></i> Berkas Scan Drive Tersedia</a>`
+      ? `<a href="${driveHref}" target="_blank" rel="noopener noreferrer" class="text-emerald font-bold"><i class="fa-brands fa-google-drive"></i> Berkas Scan Drive Tersedia</a>`
       : `<span style="color: #64748b;">${escapeHtml(item.lampiran || "Belum ada berkas scan")}</span>`;
   }
   if (fileInput) fileInput.value = "";
@@ -10085,8 +10223,15 @@ async function handleExecuteEditSuratMasuk(e) {
   let fileName = "";
   let fileMime = "";
   if (fileInput && fileInput.files && fileInput.files[0]) {
+    const file = fileInput.files[0];
+    if (!validateUploadFileSize(file)) {
+      if (btnSubmit) {
+        btnSubmit.disabled = false;
+        btnSubmit.innerHTML = origBtnHtml;
+      }
+      return;
+    }
     try {
-      const file = fileInput.files[0];
       const wmNo = noUrut || oldNoUrut || noAgenda || "-";
       const wmTgl = formattedTglTerima || dtTglDiterima?.value || formattedTglSurat || dtTglSurat?.value || "-";
       const fileToUpload = await addWatermarkToPdfFile(file, wmNo, wmTgl);
@@ -11514,19 +11659,6 @@ function formatDateToIndonesianLong(date) {
 }
 
 /**
- * Escape string HTML untuk keamanan
- */
-function escapeHtml(str) {
-  if (!str) return "";
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-}
-
-/**
  * ===================================================================
  * Modul Fitur: Template Dokumen Kosong (Format Naskah Dinas Resmi)
  * Menyiapkan format draft dokumen resmi sesuai surat/kode yang ditentukan
@@ -11599,9 +11731,9 @@ async function executeBatchDeleteMasuk() {
   }
 
   const konfirmasi = confirm(
-    `PERINGATAN HAPUS MASSAL:\n\nApakah Anda yakin ingin menghapus ${selectedCount} surat masuk terpilih?\n\n` +
-    `• Data surat akan dihapus dari Buku Agenda dan Google Spreadsheet.\n` +
-    `• Berkas fisik di Google Drive terkait juga akan dihapus (jika ada).\n\n` +
+    `PERINGATAN HAPUS TERPILIH (SELECTED):\n\nApakah Anda yakin ingin menghapus ${selectedCount} surat masuk terpilih?\n\n` +
+    `• Isi data surat di Sheet SURAT MASUK 2026 (sesuai No. Agenda / No. Urut) akan dikosongkan tanpa menggeser nomor urut tabel.\n` +
+    `• Berkas Google Drive yang terhubung pada link masing-masing surat juga akan dipindahkan ke Sampah.\n\n` +
     `Lanjutkan penghapusan?`
   );
   if (!konfirmasi) return;
@@ -11614,52 +11746,83 @@ async function executeBatchDeleteMasuk() {
   }
 
   const selectedIds = Array.from(state.selectedMasukIds);
+  const selectedItems = selectedIds.map(id => state.suratMasuk.find(m => m.id === id)).filter(Boolean);
+  const deletedIdSet = new Set();
   let successCount = 0;
   let failCount = 0;
 
-  for (let i = 0; i < selectedIds.length; i++) {
-    const id = selectedIds[i];
-    const item = state.suratMasuk.find(m => m.id === id);
-    if (!item) continue;
+  if (state.appsScriptUrl && selectedItems.length > 0) {
+    const itemsPayload = selectedItems.map(item => ({
+      id: item.id,
+      no_agenda: String(item.noAgenda || "").trim(),
+      no_urut: String(item.noUrut || "").trim(),
+      row_index: item.rowIndex ? parseInt(item.rowIndex, 10) : -1,
+      drive_url: item.driveUrl || (hasDriveFileAttached(item) ? getDriveLinkHref(item, "masuk") : ""),
+      delete_all_matching: false
+    }));
 
-    if (btnDelete) {
-      btnDelete.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Menghapus ${i + 1}/${selectedIds.length}...`;
-    }
+    const batchRes = await postToAppsScript({
+      action: "delete_batch_surat_masuk",
+      items: itemsPayload
+    });
 
-    try {
-      if (state.appsScriptUrl) {
-        const payloadData = {
+    if (batchRes && batchRes.success) {
+      const results = Array.isArray(batchRes.data?.results) ? batchRes.data.results : [];
+      if (results.length > 0) {
+        results.forEach(r => {
+          if (r.success && r.id) {
+            deletedIdSet.add(r.id);
+            successCount++;
+          } else {
+            failCount++;
+          }
+        });
+      } else {
+        selectedItems.forEach(it => deletedIdSet.add(it.id));
+        successCount = selectedItems.length;
+      }
+    } else if (batchRes && (batchRes.message || "").includes("Aksi tidak dikenali")) {
+      // Fallback jika Apps Script di server masih versi lama (belum mendukung delete_batch_surat_masuk)
+      for (let i = 0; i < selectedItems.length; i++) {
+        const item = selectedItems[i];
+        if (btnDelete) {
+          btnDelete.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Menghapus ${i + 1}/${selectedItems.length}...`;
+        }
+        const res = await postToAppsScript({
           action: "delete_surat_masuk",
           no_agenda: String(item.noAgenda || "").trim(),
           no_urut: String(item.noUrut || "").trim(),
           row_index: item.rowIndex ? parseInt(item.rowIndex, 10) : -1,
-          delete_all_matching: true,
-          id: id
-        };
-        await fetch(state.appsScriptUrl, {
-          method: "POST",
-          headers: { "Content-Type": "text/plain" },
-          body: JSON.stringify(payloadData)
+          drive_url: item.driveUrl || (hasDriveFileAttached(item) ? getDriveLinkHref(item, "masuk") : ""),
+          delete_all_matching: false,
+          id: item.id
         });
+        if (res && res.success) {
+          deletedIdSet.add(item.id);
+          successCount++;
+        } else {
+          failCount++;
+        }
       }
-      successCount++;
-    } catch (err) {
-      console.warn("Gagal hapus surat masuk di Apps Script:", id, err);
-      failCount++;
+    } else {
+      failCount = selectedItems.length;
+      showToast(`⚠️ Gagal menghapus batch di Spreadsheet: ${batchRes?.message || "Periksa koneksi Apps Script"}`, "error");
     }
-
-    // Hapus dari state lokal
-    state.suratMasuk = state.suratMasuk.filter(m => m.id !== id);
+  } else {
+    selectedItems.forEach(it => deletedIdSet.add(it.id));
+    successCount = selectedItems.length;
   }
 
-  // Update localStorage cache
-  localStorage.setItem("cache_surat_masuk_2026", JSON.stringify(state.suratMasuk));
+  if (deletedIdSet.size > 0) {
+    state.suratMasuk = state.suratMasuk.filter(m => !deletedIdSet.has(m.id));
+    deletedIdSet.forEach(id => state.selectedMasukIds.delete(id));
 
-  const unsyncedList = JSON.parse(localStorage.getItem("unsynced_surat_masuk") || "[]");
-  const updatedUnsynced = unsyncedList.filter(m => !selectedIds.includes(m.id));
-  localStorage.setItem("unsynced_surat_masuk", JSON.stringify(updatedUnsynced));
+    safeLocalStorageSet("cache_surat_masuk_2026", JSON.stringify(state.suratMasuk));
 
-  state.selectedMasukIds.clear();
+    const unsyncedList = JSON.parse(localStorage.getItem("unsynced_surat_masuk") || "[]");
+    const updatedUnsynced = unsyncedList.filter(m => !deletedIdSet.has(m.id));
+    safeLocalStorageSet("unsynced_surat_masuk", JSON.stringify(updatedUnsynced));
+  }
 
   if (btnDelete) {
     btnDelete.disabled = false;
@@ -11671,7 +11834,17 @@ async function executeBatchDeleteMasuk() {
   updateBatchMasukBar();
   updateCheckAllMasukState();
 
-  showToast(`✅ Berhasil menghapus ${successCount} surat masuk dari sistem & spreadsheet!`, "success");
+  if (failCount > 0 && successCount === 0) {
+    showToast(`⚠️ Gagal menghapus ${failCount} surat masuk terpilih dari Spreadsheet.`, "error");
+  } else if (failCount > 0) {
+    showToast(`⚠️ ${successCount} surat masuk dikosongkan, ${failCount} gagal diproses di Spreadsheet.`, "warning");
+  } else {
+    showToast(`✅ Berhasil mengosongkan ${successCount} data surat masuk di Spreadsheet & menghapus file Google Drive terkait!`, "success");
+  }
+
+  if (deletedIdSet.size > 0 && state.appsScriptUrl) {
+    loadDataFromSpreadsheet().catch(err => console.warn("Sync update setelah batch hapus masuk:", err));
+  }
 }
 
 function getCurrentMasukSlice() {
@@ -12027,7 +12200,13 @@ function initTemplateKosong() {
 
   if (btnPrint) {
     btnPrint.addEventListener("click", () => {
-      window.print();
+      document.body.classList.add("printing-template");
+      setTimeout(() => {
+        window.print();
+        setTimeout(() => {
+          document.body.classList.remove("printing-template");
+        }, 500);
+      }, 80);
     });
   }
 
@@ -12397,7 +12576,7 @@ function downloadLetterAsWord(filename, elementId) {
     <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
     <head>
       <meta charset="utf-8">
-      <title>${filename}</title>
+      <title>${escapeHtml(filename)}</title>
       <style>
         @page { size: A4; margin: 2.5cm 2cm 2.5cm 2.5cm; }
         body { font-family: 'Times New Roman', serif; font-size: 12pt; line-height: 1.4; color: #000; margin: 0; padding: 0; }
@@ -12425,7 +12604,7 @@ function downloadLetterAsWord(filename, elementId) {
     </body>
     </html>
   `;
-  const blob = new Blob(['\\ufeff' + fullHtml], { type: 'application/msword' });
+  const blob = new Blob(['\uFEFF' + fullHtml], { type: 'application/msword' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -12433,7 +12612,7 @@ function downloadLetterAsWord(filename, elementId) {
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
   showToast("⬇️ Berkas template dokumen Word (.doc) berhasil diunduh!", "success");
 }
 
