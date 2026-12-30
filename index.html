@@ -24,7 +24,7 @@
   <!-- Font Awesome Icons -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   
-  <link rel="stylesheet" href="style.css?v=3.34">
+  <link rel="stylesheet" href="style.css?v=3.35">
 </head>
 <body>
   <!-- ================= PORTAL LOGIN RESMI SMAS YWKA ================= -->
@@ -41,8 +41,8 @@
         <h1 class="login-main-title">SMAS YWKA BANDUNG</h1>
         <p class="login-system-title">Sistem Informasi Agenda Surat Digital</p>
         <div class="login-status-pill">
-          <i class="fa-solid fa-lock"></i>
-          <span>Portal Masuk Resmi Tata Usaha</span>
+          <i class="fa-solid fa-shield-halved"></i>
+          <span>Portal Resmi Tata Usaha &bull; Edisi 2026–2027</span>
         </div>
       </div>
 
@@ -118,7 +118,7 @@
       </form>
 
       <div class="login-card-footer">
-        <p>&copy; 2026 SMAS YWKA Bandung &bull; Terakreditasi "A" (Unggul)</p>
+        <p>&copy; 2026–2027 SMAS YWKA Bandung &bull; Terakreditasi "A" (Unggul)</p>
         <small>Jl. Elang II No. 3, Garuda, Kec. Andir, Kota Bandung, Jawa Barat 40184</small>
       </div>
     </div>
@@ -153,16 +153,28 @@
         </div>
       </div>
 
+      <!-- Pemilih Tahun Buku Agenda (Otomatis Beralih ke 2027 per 1 Januari 2027) -->
+      <div class="year-switcher-card" id="sidebarYearSwitcher">
+        <div class="year-switcher-header">
+          <span><i class="fa-solid fa-calendar-days"></i> Tahun Buku Agenda</span>
+          <span class="year-auto-tag" id="yearAutoStatusTag" title="Otomatis aktif tahun 2027 mulai 1 Januari 2027">Auto 1 Jan</span>
+        </div>
+        <div class="year-segmented-group" role="group" aria-label="Pilih Tahun Buku Agenda">
+          <button type="button" class="year-seg-btn" data-year="2026">2026</button>
+          <button type="button" class="year-seg-btn" data-year="2027">2027 <span class="year-new-dot">Baru</span></button>
+        </div>
+      </div>
+
       <nav class="sidebar-nav">
         <div class="nav-section-title">MENU UTAMA</div>
         <button class="nav-item active" data-tab="tab-surat-keluar">
           <i class="fa-solid fa-paper-plane"></i>
-          <span>Surat Keluar 2026</span>
+          <span id="navLabelKeluar">Surat Keluar 2026</span>
           <span class="badge" id="countKeluarBadge">0</span>
         </button>
         <button class="nav-item" data-tab="tab-surat-masuk">
           <i class="fa-solid fa-inbox"></i>
-          <span>Surat Masuk 2026</span>
+          <span id="navLabelMasuk">Surat Masuk 2026</span>
           <span class="badge" id="countMasukBadge">0</span>
         </button>
         <a href="https://drive.google.com/drive/folders/1e3YGwqV7cK0f7LVGyyxClgC7hTtVEL8A" target="_blank" rel="noopener noreferrer" class="nav-item nav-item-drive-link" id="navDriveMainLink" title="Buka Folder Drive Surat SMA YWKA">
@@ -226,6 +238,11 @@
         </div>
 
         <div class="top-nav-right">
+          <div class="top-year-pill" id="topYearSwitcher" title="Pilih Tahun Buku Agenda (Otomatis pindah ke 2027 pada 1 Januari 2027)">
+            <i class="fa-regular fa-calendar-check"></i>
+            <button type="button" class="top-year-btn" data-year="2026">2026</button>
+            <button type="button" class="top-year-btn" data-year="2027">2027</button>
+          </div>
           <a href="https://drive.google.com/drive/folders/1e3YGwqV7cK0f7LVGyyxClgC7hTtVEL8A" target="_blank" rel="noopener noreferrer" class="btn btn-drive-nav" id="topNavDriveKeluarBtn" title="Buka Folder Google Drive Surat Keluar SMA YWKA">
             <i class="fa-brands fa-google-drive"></i>
             <span>Drive Surat Keluar</span>
@@ -272,7 +289,7 @@
                 <i class="fa-solid fa-paper-plane"></i>
               </div>
               <div class="stat-details">
-                <span class="stat-label">Total Surat Keluar 2026</span>
+                <span class="stat-label" id="statLabelKeluarTotal">Total Surat Keluar 2026</span>
                 <h3 class="stat-value" id="statKeluarTotal">0</h3>
                 <span class="stat-sub">Terdata di Buku Agenda</span>
               </div>
@@ -313,8 +330,8 @@
           <div class="panel-card">
             <div class="panel-header">
               <div class="panel-title-group">
-                <h2 class="panel-title"><i class="fa-solid fa-list-check"></i> Buku Agenda Surat Keluar (2026)</h2>
-                <p class="panel-desc">Sinkron langsung dengan sheet <code>SURAT KELUAR 2026</code> (gid: 381566345) & Google Drive</p>
+                <h2 class="panel-title" id="panelTitleKeluar"><i class="fa-solid fa-list-check"></i> Buku Agenda Surat Keluar (2026)</h2>
+                <p class="panel-desc" id="panelDescKeluar">Sinkron langsung dengan sheet <code>SURAT KELUAR 2026</code> (gid: 381566345) &amp; Google Drive</p>
               </div>
               <div class="panel-actions">
                 <button type="button" class="btn btn-primary btn-sm" id="btnSyncDriveKeluar" title="Pindai Google Drive dan otomatis perbarui status menjadi 'Berkas Drive' di Spreadsheet">
@@ -370,7 +387,7 @@
 
                 <div class="select-wrapper">
                   <select id="filterKeluarBulan" aria-label="Filter Bulan">
-                    <option value="">Semua Bulan (2026)</option>
+                    <option value="" id="optKeluarSemuaBulan">Semua Bulan (2026)</option>
                     <option value="1">Januari (I)</option>
                     <option value="2">Februari (II)</option>
                     <option value="3">Maret (III)</option>
@@ -474,7 +491,7 @@
                 <i class="fa-solid fa-inbox"></i>
               </div>
               <div class="stat-details">
-                <span class="stat-label">Total Surat Masuk 2026</span>
+                <span class="stat-label" id="statLabelMasukTotal">Total Surat Masuk 2026</span>
                 <h3 class="stat-value" id="statMasukTotal">0</h3>
                 <span class="stat-sub">Terdata di Buku Agenda Masuk</span>
               </div>
@@ -514,8 +531,8 @@
           <div class="panel-card">
             <div class="panel-header">
               <div class="panel-title-group">
-                <h2 class="panel-title"><i class="fa-solid fa-envelopes-bulk"></i> Buku Agenda Surat Masuk (2026)</h2>
-                <p class="panel-desc">Sinkron langsung dengan sheet <code>SURAT MASUK 2026</code> (gid: 1925080880) & Google Drive</p>
+                <h2 class="panel-title" id="panelTitleMasuk"><i class="fa-solid fa-envelopes-bulk"></i> Buku Agenda Surat Masuk (2026)</h2>
+                <p class="panel-desc" id="panelDescMasuk">Sinkron langsung dengan sheet <code>SURAT MASUK 2026</code> (gid: 1925080880) &amp; Google Drive</p>
               </div>
               <div class="panel-actions">
                 <button type="button" class="btn btn-primary btn-sm" id="btnHeaderBatchUploadMasuk" title="Upload banyak berkas surat masuk sekaligus dengan auto-baca nama file">
@@ -568,7 +585,7 @@
 
                 <div class="select-wrapper">
                   <select id="filterMasukBulan" aria-label="Filter Bulan Surat Masuk">
-                    <option value="">Semua Bulan (2026)</option>
+                    <option value="" id="optMasukSemuaBulan">Semua Bulan (2026)</option>
                     <option value="1">Januari</option>
                     <option value="2">Februari</option>
                     <option value="3">Maret</option>
@@ -950,7 +967,7 @@
           <div class="panel-card">
             <div class="panel-header">
               <div>
-                <h2 class="panel-title"><i class="fa-solid fa-chart-column text-primary"></i> Ringkasan & Statistik Surat 2026</h2>
+                <h2 class="panel-title" id="panelTitleStatistik"><i class="fa-solid fa-chart-column text-primary"></i> Ringkasan &amp; Statistik Surat 2026</h2>
                 <p class="panel-desc">Visualisasi persebaran surat masuk dan keluar SMA YWKA Bandung</p>
               </div>
               <div class="panel-actions">
@@ -974,7 +991,7 @@
 
             <div class="stat-summary-table-section">
               <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 24px; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
-                <h3 class="chart-title" style="margin: 0;"><i class="fa-solid fa-calendar-days"></i> Rekapitulasi Surat per Bulan (2026)</h3>
+                <h3 class="chart-title" id="chartTitleRekapBulan" style="margin: 0;"><i class="fa-solid fa-calendar-days"></i> Rekapitulasi Surat per Bulan (2026)</h3>
                 <small style="color: #64748b;">Klik tombol <strong>Laporan</strong> di setiap baris bulan untuk melihat / mencetak rekapitulasi resmi.</small>
               </div>
               <div class="table-container">
@@ -1017,7 +1034,7 @@
                     </a>
                     <span class="badge badge-success">Terbaca Live</span>
                   </div>
-                  <small class="helper-text">ID: <code>1RzsLrm9_FOUUzDjyq60zyGBkrADROCtdrnRGvecST3k</code> | Sheet: <code>SURAT KELUAR 2026</code> & <code>SURAT MASUK 2026</code></small>
+                  <small class="helper-text" id="koneksiSheetsDesc">ID: <code>1RzsLrm9_FOUUzDjyq60zyGBkrADROCtdrnRGvecST3k</code> | Sheet Aktif: <code>SURAT KELUAR 2026</code> &amp; <code>SURAT MASUK 2026</code></small>
                 </div>
 
                 <div class="form-group">
@@ -1101,7 +1118,7 @@
 
               <div class="script-instruction-box">
                 <div class="script-header">
-                  <span><i class="fa-solid fa-code"></i> Kode Google Apps Script v3.12 (Format Nama File Drive Standar, Download Batch ZIP, Penempatan Presisi 691+)</span>
+                  <span><i class="fa-solid fa-code"></i> Kode Google Apps Script v3.15 (Multi-Tahun 2026 &amp; 2027, Auto-Setup Sheet &amp; Drive 2027, Download Batch ZIP)</span>
                   <button class="btn btn-outline btn-sm" id="btnCopyScriptCode">
                     <i class="fa-solid fa-copy"></i> Salin Skrip
                   </button>
@@ -1124,8 +1141,8 @@
                 <li>
                   <div class="step-num">2</div>
                   <div>
-                    <strong>Ganti Skrip dengan Kode v3.12</strong>
-                    <p>Hapus seluruh kode lama di editor Apps Script, klik tombol <em>"Salin Skrip"</em> di sebelah kiri, lalu tempel (Paste) dan klik ikon <strong>Simpan (Save)</strong>.</p>
+                    <strong>Ganti Skrip dengan Kode v3.15</strong>
+                    <p>Hapus seluruh kode lama di editor Apps Script, klik tombol <em>"Salin Skrip"</em> di sebelah kiri, lalu tempel (Paste) dan klik ikon <strong>Simpan (Save)</strong>. (Opsional: jalankan fungsi <code>siapkanTahun2027</code> sekali untuk langsung membuat tab &amp; folder 2027).</p>
                   </div>
                 </li>
                 <li>
@@ -1520,7 +1537,7 @@
             <!-- JUDUL LAPORAN -->
             <div class="rekap-doc-header">
               <h2 class="rekap-doc-title">LAPORAN REKAPITULASI AGENDA SURAT MASUK & KELUAR</h2>
-              <div class="rekap-doc-period">PERIODE: BULAN <span id="rekapJudulBulan">NOVEMBER</span> 2026</div>
+              <div class="rekap-doc-period">PERIODE: BULAN <span id="rekapJudulBulan">NOVEMBER</span> <span id="rekapJudulTahun">2026</span></div>
             </div>
 
             <!-- WIDGET RINGKASAN STATISTIK EKSEKUTIF -->
@@ -2256,10 +2273,10 @@
     <div class="modal-dialog modal-xl" style="max-width: 1180px;">
       <div class="modal-header" style="background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%); border-bottom: 1px solid #fde68a;">
         <div>
-          <h3 class="modal-title" style="color: #92400e;">
-            <i class="fa-brands fa-google-drive" style="color: #d97706;"></i> Impor &amp; Tampilkan File dari Google Drive (Surat Masuk 2026)
+          <h3 class="modal-title" id="importDriveModalTitle" style="color: #92400e;">
+            <i class="fa-brands fa-google-drive" style="color: #d97706;"></i> Impor &amp; Tampilkan File dari Google Drive (<span id="importDriveModalYearLabel">Surat Masuk 2026</span>)
           </h3>
-          <p class="modal-subtitle" style="color: #b45309; font-size: 12px; margin-top: 2px;">
+          <p class="modal-subtitle" id="importDriveModalSubtitle" style="color: #b45309; font-size: 12px; margin-top: 2px;">
             Otomatis membaca file yang sudah ada di folder <strong>Surat Masuk 2026</strong>, mengekstrak No. Agenda &amp; Tanggal Surat dari isi PDF, lalu mencatat ke Spreadsheet &amp; Website dengan link Drive-nya.
           </p>
         </div>
@@ -3082,6 +3099,6 @@
   </script>
   <!-- pdf-lib: Untuk menyisipkan watermark ke berkas PDF Surat Masuk sebelum upload ke Drive -->
   <script src="pdf-lib.min.js"></script>
-  <script src="app.js?v=3.34"></script>
+  <script src="app.js?v=3.35"></script>
 </body>
 </html>

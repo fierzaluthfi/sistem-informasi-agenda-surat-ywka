@@ -1,7 +1,7 @@
 /**
  * ===================================================================
  * GOOGLE APPS SCRIPT - SISTEM AGENDA SURAT SMA YWKA BANDUNG
- * VERSI 3.14 (IMPOR & SINKRON FILE DRIVE SURAT MASUK LENGKAP + BATCH UPLOAD ANTI-LONCAT + HAPUS BERSIH)
+ * VERSI 3.15 (MULTI-TAHUN 2026 & 2027 + AUTO-SETUP SHEET & FOLDER DRIVE 2027)
  * ===================================================================
  * 
  * PANDUAN CEPAT PERBAIKAN:
@@ -11,18 +11,18 @@
  * 3. Hapus semua teks yang ada di editor Apps Script.
  * 4. Salin (Copy) seluruh isi file ini, lalu Tempel (Paste) ke editor tersebut.
  * 5. Klik ikon Simpan (Save).
- * 6. (PILIHAN 1): Pilih fungsi "rapikanNomorAgendaKeluar" lalu klik "Run/Jalankan"
- *    untuk langsung memulihkan susunan nomor agenda 612 s/d 620 yang sempat acak-acakan!
- * 7. (PILIHAN 2): Pilih fungsi "bersihkanDuplikatDrive" untuk otomatis membersihkan duplikat Drive!
- * 8. Klik tombol "Deploy" (di kanan atas) > "Manage deployments" (atau "New deployment").
- * 9. Jika Manage deployments: klik ikon pensil (Edit), pilih Version: "New version",
+ * 6. (OPSIONAL) Pilih fungsi "siapkanTahun2027" lalu klik "Run/Jalankan" untuk langsung
+ *    membuat tab "SURAT KELUAR 2027", "SURAT MASUK 2027", dan folder Drive 2027.
+ *    (Atau otomatis dibuat saat aplikasi web mengakses tahun 2027!)
+ * 7. Klik tombol "Deploy" (di kanan atas) > "Manage deployments" (atau "New deployment").
+ * 8. Jika Manage deployments: klik ikon pensil (Edit), pilih Version: "New version",
  *    - Execute as: "Me" (email Anda)
  *    - Who has access: "Anyone" (Siapa saja yang memiliki link) -> PENTING!
- * 10. Klik "Deploy", izinkan akses (Authorize access) Google Drive & Sheets.
- * 11. Salin "Web app URL" (akhiran /exec) dan tempelkan ke aplikasi web Anda di menu "Koneksi Spreadsheet"!
+ * 9. Klik "Deploy", izinkan akses (Authorize access) Google Drive & Sheets.
+ * 10. URL Web App (/exec) TETAP SAMA jika diperbarui melalui Manage deployments!
  */
 
-// Konstanta Nama Sheet sesuai berkas asli SMA YWKA
+// Konstanta Default Nama Sheet & Folder Drive SMA YWKA
 const SHEET_SURAT_KELUAR = "SURAT KELUAR 2026";
 const SHEET_SURAT_MASUK = "SURAT MASUK 2026";
 const FOLDER_DRIVE_ID = "1e3YGwqV7cK0f7LVGyyxClgC7hTtVEL8A"; // Folder Utama Arsip SMA YWKA
@@ -30,6 +30,239 @@ const FOLDER_SURAT_KELUAR_ID = "15sHeKCXOjXDAFfHJtzKKZYA9OpYQb3R5"; // Folder Su
 const FOLDER_SURAT_MASUK_ID = "11QCXz3fc9TCr993YIWIrH5JPwBr3my2W"; // Folder Surat Masuk 2026
 const FOLDER_DRIVE_UTAMA = "Arsip Surat SMA YWKA";
 const SPREADSHEET_ID = "1RzsLrm9_FOUUzDjyq60zyGBkrADROCtdrnRGvecST3k";
+
+/**
+ * Helper: Tentukan tahun aktif (4 digit) dari parameter/payload, default sesuai tahun kalender (>=2027 -> "2027", selain itu "2026")
+ */
+function resolveTargetYear(rawYear) {
+  const s = String(rawYear || "").replace("/", "").trim();
+  const m = s.match(/\b(202[4-9]|203[0-5])\b/);
+  if (m && m[1]) return m[1];
+  const nowY = new Date().getFullYear();
+  return nowY >= 2027 ? "2027" : "2026";
+}
+
+function getSheetNameByYear(type, year) {
+  const yr = resolveTargetYear(year);
+  return (String(type).toLowerCase() === "masuk" ? "SURAT MASUK " : "SURAT KELUAR ") + yr;
+}
+
+function getDriveSubfolderNameByYear(type, year) {
+  const yr = resolveTargetYear(year);
+  return (String(type).toLowerCase() === "masuk" ? "Surat Masuk " : "Surat Keluar ") + yr;
+}
+
+function getMainArchiveFolder() {
+  try {
+    return DriveApp.getFolderById(FOLDER_DRIVE_ID);
+  } catch (e) {
+    const folderIter = DriveApp.getFoldersByName(FOLDER_DRIVE_UTAMA);
+    if (folderIter.hasNext()) return folderIter.next();
+    return DriveApp.createFolder(FOLDER_DRIVE_UTAMA);
+  }
+}
+
+/**
+ * Helper: Dapatkan atau buat folder Drive Surat Keluar / Masuk sesuai tahun (2026, 2027, dst)
+ */
+function getOrCreateDriveSubfolder(type, year, autoCreate) {
+  const isMasuk = (String(type).toLowerCase() === "masuk");
+  const yr = resolveTargetYear(year);
+  const targetFolderName = getDriveSubfolderNameByYear(type, yr);
+
+  // Untuk tahun 2026, pertahankan ID folder lama yang sudah tersimpan
+  if (yr === "2026") {
+    const legacyId = isMasuk ? FOLDER_SURAT_MASUK_ID : FOLDER_SURAT_KELUAR_ID;
+    if (legacyId) {
+      try {
+        const f = DriveApp.getFolderById(legacyId);
+        if (f) return f;
+      } catch (e) {
+        Logger.log("getFolderById legacy info: " + e.message);
+      }
+    }
+  }
+
+  try {
+    const parent = getMainArchiveFolder();
+    if (parent) {
+      const subIter = parent.getFoldersByName(targetFolderName);
+      if (subIter.hasNext()) return subIter.next();
+      if (autoCreate !== false) {
+        const created = parent.createFolder(targetFolderName);
+        try {
+          created.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+        } catch (eShare) {
+          Logger.log("Info sharing folder " + targetFolderName + ": " + eShare.message);
+        }
+        return created;
+      }
+    }
+  } catch (e) {
+    Logger.log("getOrCreateDriveSubfolder error: " + e.message);
+  }
+
+  const byName = DriveApp.getFoldersByName(targetFolderName);
+  if (byName.hasNext()) return byName.next();
+  return null;
+}
+
+/**
+ * Helper: Dapatkan sheet untuk tahun tertentu, atau buat otomatis dengan format standar SMA YWKA
+ */
+function getOrCreateYearSheet(ss, type, year, createIfMissing) {
+  const isMasuk = (String(type).toLowerCase() === "masuk");
+  const yr = resolveTargetYear(year);
+  const targetName = getSheetNameByYear(type, yr);
+
+  let sheet = ss.getSheetByName(targetName);
+  if (sheet || !createIfMissing) return sheet;
+
+  sheet = ss.insertSheet(targetName);
+  const initialTemplateRows = 100;
+
+  if (!isMasuk) {
+    // SURAT KELUAR (Kolom A..N = 14 kolom, Header Baris 1..3, Data mulai Baris 4)
+    const refSheet = ss.getSheetByName(SHEET_SURAT_KELUAR);
+    if (refSheet) {
+      try {
+        const headerRange = refSheet.getRange(1, 1, 3, 14);
+        headerRange.copyTo(sheet.getRange(1, 1, 3, 14), SpreadsheetApp.CopyPasteType.PASTE_NORMAL, false);
+        for (let c = 1; c <= 14; c++) {
+          sheet.setColumnWidth(c, refSheet.getColumnWidth(c));
+        }
+        for (let r = 1; r <= 3; r++) {
+          sheet.setRowHeight(r, refSheet.getRowHeight(r));
+        }
+      } catch (eCopyH) { }
+      sheet.getRange(1, 1).setValue("BUKU AGENDA SURAT KELUAR " + yr + " - SMAS YWKA BANDUNG");
+      try {
+        if (refSheet.getLastRow() >= 4) {
+          refSheet.getRange(4, 1, 1, 14).copyTo(
+            sheet.getRange(4, 1, initialTemplateRows, 14),
+            SpreadsheetApp.CopyPasteType.PASTE_FORMAT,
+            false
+          );
+          refSheet.getRange(4, 2, 1, 1).copyTo(
+            sheet.getRange(4, 2, initialTemplateRows, 1),
+            SpreadsheetApp.CopyPasteType.PASTE_DATA_VALIDATION,
+            false
+          );
+        }
+      } catch (eCopyR) { }
+    } else {
+      sheet.getRange(1, 1, 1, 14).merge().setValue("BUKU AGENDA SURAT KELUAR " + yr + " - SMAS YWKA BANDUNG").setFontWeight("bold").setFontSize(13);
+      const headers = [[
+        "NO. URUT", "CEKLIST", "KODE", "NO. AGENDA", "INSTANSI", "BULAN", "TAHUN",
+        "TANGGAL SURAT", "PERIHAL", "DARI", "KEPADA", "PETUGAS", "KETERANGAN", "LAMPIRAN"
+      ]];
+      sheet.getRange(3, 1, 1, 14).setValues(headers).setFontWeight("bold").setBackground("#0f172a").setFontColor("#ffffff");
+      try {
+        const cbRule = SpreadsheetApp.newDataValidation().requireCheckbox().build();
+        sheet.getRange(4, 2, initialTemplateRows, 1).setDataValidation(cbRule);
+      } catch (eCb) { }
+    }
+
+    const templateRows = [];
+    for (let i = 1; i <= initialTemplateRows; i++) {
+      templateRows.push([i, false, "", "", "", "", "", "", "", "", "", "", "", ""]);
+    }
+    sheet.getRange(4, 1, initialTemplateRows, 14).setValues(templateRows);
+    sheet.getRange(4, 8, initialTemplateRows, 1).setNumberFormat("dd/mm/yyyy");
+    try {
+      sheet.getRange(3, 1, initialTemplateRows + 1, 14).setBorder(true, true, true, true, true, true);
+    } catch (eBrd) { }
+  } else {
+    // SURAT MASUK (Kolom A..J = 10 kolom, Header Baris 1, Data mulai Baris 2)
+    const refSheet = ss.getSheetByName(SHEET_SURAT_MASUK);
+    if (refSheet) {
+      try {
+        refSheet.getRange(1, 1, 1, 10).copyTo(sheet.getRange(1, 1, 1, 10), SpreadsheetApp.CopyPasteType.PASTE_NORMAL, false);
+        for (let c = 1; c <= 10; c++) {
+          sheet.setColumnWidth(c, refSheet.getColumnWidth(c));
+        }
+        sheet.setRowHeight(1, refSheet.getRowHeight(1));
+      } catch (eCopyHM) { }
+      try {
+        const a1Val = String(sheet.getRange(1, 1).getValue() || "");
+        if (a1Val.indexOf("2026") !== -1) {
+          sheet.getRange(1, 1).setValue(a1Val.replace(/2026/g, yr));
+        }
+      } catch (eA1) { }
+      try {
+        if (refSheet.getLastRow() >= 2) {
+          refSheet.getRange(2, 1, 1, 10).copyTo(
+            sheet.getRange(2, 1, initialTemplateRows, 10),
+            SpreadsheetApp.CopyPasteType.PASTE_FORMAT,
+            false
+          );
+          const dvF = refSheet.getRange(2, 6).getDataValidation();
+          if (dvF) {
+            const relaxedDv = dvF.copy().setAllowInvalid(true).build();
+            sheet.getRange(2, 6, initialTemplateRows, 1).setDataValidation(relaxedDv);
+          }
+        }
+      } catch (eCopyRM) { }
+    } else {
+      const headers = [[
+        "NO. URUT", "NO. AGENDA / SURAT", "TANGGAL SURAT", "TANGGAL DITERIMA",
+        "PERIHAL", "DARI", "KEPADA", "KODE KLASIFIKASI", "KETERANGAN", "LAMPIRAN"
+      ]];
+      sheet.getRange(1, 1, 1, 10).setValues(headers).setFontWeight("bold").setBackground("#0f172a").setFontColor("#ffffff");
+    }
+
+    const templateRowsM = [];
+    for (let i = 1; i <= initialTemplateRows; i++) {
+      templateRowsM.push([i, "", "", "", "", "", "", "", "", ""]);
+    }
+    sheet.getRange(2, 1, initialTemplateRows, 10).setValues(templateRowsM);
+    sheet.getRange(2, 3, initialTemplateRows, 2).setNumberFormat("dd/mm/yyyy");
+    try {
+      sheet.getRange(1, 1, initialTemplateRows + 1, 10).setBorder(true, true, true, true, true, true);
+    } catch (eBrdM) { }
+  }
+
+  sheet.setFrozenRows(!isMasuk ? 3 : 1);
+  SpreadsheetApp.flush();
+  Logger.log("✅ Sheet baru otomatis dibuat: " + targetName + " (gid: " + sheet.getSheetId() + ")");
+  return sheet;
+}
+
+/**
+ * Helper: Siapkan seluruh resource (Sheet Keluar, Sheet Masuk, Folder Drive Keluar, Folder Drive Masuk) untuk tahun tertentu
+ */
+function setupYearResources(ss, year) {
+  const yr = resolveTargetYear(year);
+  const targetSs = ss || getTargetSpreadsheet();
+  const mainFolder = getMainArchiveFolder();
+  const fKeluar = getOrCreateDriveSubfolder("keluar", yr, true);
+  const fMasuk = getOrCreateDriveSubfolder("masuk", yr, true);
+  const sKeluar = getOrCreateYearSheet(targetSs, "keluar", yr, true);
+  const sMasuk = getOrCreateYearSheet(targetSs, "masuk", yr, true);
+
+  return {
+    status: "success",
+    year: yr,
+    spreadsheetId: targetSs.getId(),
+    spreadsheetName: targetSs.getName(),
+    sheetKeluarName: sKeluar ? sKeluar.getName() : getSheetNameByYear("keluar", yr),
+    sheetMasukName: sMasuk ? sMasuk.getName() : getSheetNameByYear("masuk", yr),
+    sheetKeluarGid: sKeluar ? String(sKeluar.getSheetId()) : "",
+    sheetMasukGid: sMasuk ? String(sMasuk.getSheetId()) : "",
+    mainFolderUrl: mainFolder ? mainFolder.getUrl() : "",
+    suratKeluarUrl: fKeluar ? fKeluar.getUrl() : "",
+    suratMasukUrl: fMasuk ? fMasuk.getUrl() : ""
+  };
+}
+
+/**
+ * Fungsi Mandiri: Klik Run di Apps Script untuk langsung membuat Sheet & Folder Drive Tahun 2027
+ */
+function siapkanTahun2027() {
+  const res = setupYearResources(getTargetSpreadsheet(), "2027");
+  Logger.log("✅ Setup Tahun 2027 Selesai: " + JSON.stringify(res));
+  return res;
+}
 
 /**
  * Helper: Buka spreadsheet aktif atau buka via Spreadsheet ID secara otomatis
@@ -193,59 +426,17 @@ function extractAgendaFromFileName(fileName) {
 }
 
 /**
- * Helper: Dapatkan folder Surat Keluar 2026 secara presisi
+ * Helper: Dapatkan folder Surat Keluar sesuai tahun (default tahun aktif)
  */
-function getSuratKeluarFolder() {
-  if (FOLDER_SURAT_KELUAR_ID) {
-    try {
-      const f = DriveApp.getFolderById(FOLDER_SURAT_KELUAR_ID);
-      if (f) return f;
-    } catch (e) {
-      Logger.log("getFolderById FOLDER_SURAT_KELUAR_ID info: " + e.message);
-    }
-  }
-
-  try {
-    const parent = DriveApp.getFolderById(FOLDER_DRIVE_ID);
-    if (parent) {
-      if (parent.getName().indexOf("2026") !== -1) return parent;
-      const subIter = parent.getFoldersByName("Surat Keluar 2026");
-      if (subIter.hasNext()) return subIter.next();
-      return parent;
-    }
-  } catch (e) { }
-
-  const byName = DriveApp.getFoldersByName("Surat Keluar 2026");
-  if (byName.hasNext()) return byName.next();
-
-  return null;
+function getSuratKeluarFolder(year) {
+  return getOrCreateDriveSubfolder("keluar", year, true);
 }
 
 /**
- * Helper: Dapatkan folder Surat Masuk 2026 secara presisi
+ * Helper: Dapatkan folder Surat Masuk sesuai tahun (default tahun aktif)
  */
-function getSuratMasukFolder() {
-  if (FOLDER_SURAT_MASUK_ID) {
-    try {
-      const f = DriveApp.getFolderById(FOLDER_SURAT_MASUK_ID);
-      if (f) return f;
-    } catch (e) {
-      Logger.log("getFolderById FOLDER_SURAT_MASUK_ID info: " + e.message);
-    }
-  }
-
-  try {
-    const parent = DriveApp.getFolderById(FOLDER_DRIVE_ID);
-    if (parent) {
-      const subIter = parent.getFoldersByName("Surat Masuk 2026");
-      if (subIter.hasNext()) return subIter.next();
-    }
-  } catch (e) { }
-
-  const byName = DriveApp.getFoldersByName("Surat Masuk 2026");
-  if (byName.hasNext()) return byName.next();
-
-  return null;
+function getSuratMasukFolder(year) {
+  return getOrCreateDriveSubfolder("masuk", year, true);
 }
 
 /**
@@ -257,9 +448,13 @@ function getSuratMasukFolder() {
  * 2. Kolom N (Kolom 14 - LAMPIRAN): Diisi URL Link Google Drive (https://drive.google.com/file/d/.../view)
  * 3. Izin akses file otomatis disetel publik siapa saja yang punya link (View Only)
  */
-function sinkronkanBerkasDriveKeSpreadsheet() {
+function sinkronkanBerkasDriveKeSpreadsheet(year) {
+  const yr = resolveTargetYear(year);
+  const sheetKeluarName = getSheetNameByYear("keluar", yr);
+  const sheetMasukName = getSheetNameByYear("masuk", yr);
   const result = {
     status: "success",
+    year: yr,
     keluarScanned: 0,
     keluarMatched: 0,
     keluarUpdated: 0,
@@ -273,11 +468,11 @@ function sinkronkanBerkasDriveKeSpreadsheet() {
   const ss = getTargetSpreadsheet();
 
   // -------------------------------------------------------------
-  // 1. SINKRONISASI SURAT KELUAR 2026
+  // 1. SINKRONISASI SURAT KELUAR
   // -------------------------------------------------------------
   try {
-    const fKeluar = getSuratKeluarFolder();
-    const sheetKeluar = ss ? ss.getSheetByName(SHEET_SURAT_KELUAR) : null;
+    const fKeluar = getSuratKeluarFolder(yr);
+    const sheetKeluar = ss ? getOrCreateYearSheet(ss, "keluar", yr, false) : null;
 
     if (fKeluar && sheetKeluar) {
       const lastRow = sheetKeluar.getLastRow();
@@ -357,7 +552,7 @@ function sinkronkanBerkasDriveKeSpreadsheet() {
           sheetKeluar.getRange(4, 2, totalScan, 1).setValues(colBValues);
           sheetKeluar.getRange(4, 14, totalScan, 1).setValues(colNValues);
           SpreadsheetApp.flush();
-          Logger.log("💾 Kolom B dan Kolom N di Sheet " + SHEET_SURAT_KELUAR + " berhasil diperbarui!");
+          Logger.log("💾 Kolom B dan Kolom N di Sheet " + sheetKeluarName + " berhasil diperbarui!");
         }
       }
     }
@@ -366,11 +561,11 @@ function sinkronkanBerkasDriveKeSpreadsheet() {
   }
 
   // -------------------------------------------------------------
-  // 2. SINKRONISASI SURAT MASUK 2026
+  // 2. SINKRONISASI SURAT MASUK
   // -------------------------------------------------------------
   try {
-    const fMasuk = getSuratMasukFolder();
-    const sheetMasuk = ss ? ss.getSheetByName(SHEET_SURAT_MASUK) : null;
+    const fMasuk = getSuratMasukFolder(yr);
+    const sheetMasuk = ss ? getOrCreateYearSheet(ss, "masuk", yr, false) : null;
 
     if (fMasuk && sheetMasuk) {
       const lastRowM = sheetMasuk.getLastRow();
@@ -430,7 +625,7 @@ function sinkronkanBerkasDriveKeSpreadsheet() {
           const colJValues = valuesMasuk.map(r => [r[9]]);
           sheetMasuk.getRange(2, 10, totalScanM, 1).setValues(colJValues);
           SpreadsheetApp.flush();
-          Logger.log("💾 Kolom J di Sheet " + SHEET_SURAT_MASUK + " berhasil diperbarui!");
+          Logger.log("💾 Kolom J di Sheet " + sheetMasukName + " berhasil diperbarui!");
         }
       }
     }
@@ -450,8 +645,12 @@ function sinkronkanBerkasDriveKeSpreadsheet() {
  * Otomatis mendeteksi file yang terduplikasi (nama file sama persis atau nomor agenda sama).
  * Menyimpan 1 file TERBARU (berdasarkan tanggal update), dan memindahkan file lama ke Sampah (Trash).
  */
-function bersihkanDuplikatDrive() {
+function bersihkanDuplikatDrive(year) {
+  const yr = resolveTargetYear(year);
+  const folderKeluarName = getDriveSubfolderNameByYear("keluar", yr);
+  const folderMasukName = getDriveSubfolderNameByYear("masuk", yr);
   const result = {
+    year: yr,
     keluarDibersihkan: 0,
     masukDibersihkan: 0,
     detail: []
@@ -474,20 +673,18 @@ function bersihkanDuplikatDrive() {
 
   const ss = getTargetSpreadsheet();
 
-  // 1. Bersihkan Folder Surat Keluar 2026
-  const folderKeluarIter = mainFolder.getFoldersByName("Surat Keluar 2026");
-  if (folderKeluarIter.hasNext()) {
-    const fKeluar = folderKeluarIter.next();
-    const sheetKeluar = ss ? ss.getSheetByName(SHEET_SURAT_KELUAR) : null;
-    result.keluarDibersihkan = dedupFolder(fKeluar, result.detail, "Surat Keluar 2026", sheetKeluar, "keluar");
+  // 1. Bersihkan Folder Surat Keluar
+  const fKeluar = getSuratKeluarFolder(yr);
+  if (fKeluar) {
+    const sheetKeluar = ss ? getOrCreateYearSheet(ss, "keluar", yr, false) : null;
+    result.keluarDibersihkan = dedupFolder(fKeluar, result.detail, folderKeluarName, sheetKeluar, "keluar");
   }
 
-  // 2. Bersihkan Folder Surat Masuk 2026
-  const folderMasukIter = mainFolder.getFoldersByName("Surat Masuk 2026");
-  if (folderMasukIter.hasNext()) {
-    const fMasuk = folderMasukIter.next();
-    const sheetMasuk = ss ? ss.getSheetByName(SHEET_SURAT_MASUK) : null;
-    result.masukDibersihkan = dedupFolder(fMasuk, result.detail, "Surat Masuk 2026", sheetMasuk, "masuk");
+  // 2. Bersihkan Folder Surat Masuk
+  const fMasuk = getSuratMasukFolder(yr);
+  if (fMasuk) {
+    const sheetMasuk = ss ? getOrCreateYearSheet(ss, "masuk", yr, false) : null;
+    result.masukDibersihkan = dedupFolder(fMasuk, result.detail, folderMasukName, sheetMasuk, "masuk");
   }
 
   Logger.log("=================================================");
@@ -608,20 +805,21 @@ function dedupFolder(folder, detailLog, folderName, sheet, sheetType) {
  * - Baris 640 s/d 642: No. Agenda 618, 619, 620
  * Hasilnya: urutan kembali sempurna 612, 613, 614, 615, 616, 617, 618, 619, 620!
  */
-function rapikanNomorAgendaKeluar() {
+function rapikanNomorAgendaKeluar(year) {
+  const yr = resolveTargetYear(year);
   const ss = getTargetSpreadsheet();
-  const sheet = ss.getSheetByName(SHEET_SURAT_KELUAR);
-  if (!sheet) return "Sheet Surat Keluar tidak ditemukan!";
+  const sheet = getOrCreateYearSheet(ss, "keluar", yr, false);
+  if (!sheet) return "Sheet Surat Keluar " + yr + " tidak ditemukan!";
 
   const messages = [];
 
   // 1. Pindahkan surat keluar yang nyasar di bawah blok kosong (misal No. Agenda 691 di baris 730 -> baris 713)
-  const relocateMsg = autoRelocateMisplacedSuratKeluar(sheet);
+  const relocateMsg = autoRelocateMisplacedSuratKeluar(sheet, yr);
   if (relocateMsg) messages.push(relocateMsg);
 
-  // 2. Pengaman urutan historis baris 635 s/d 642 hanya jika masih tertukar (baris 637 masih tertulis 617 ganda)
+  // 2. Pengaman urutan historis baris 635 s/d 642 KHUSUS sheet 2026
   const lastRow = sheet.getLastRow();
-  if (lastRow >= 642) {
+  if (yr === "2026" && lastRow >= 642) {
     const checkRow637 = String(sheet.getRange(637, 4).getValue()).trim();
     if (checkRow637 === "617" || checkRow637 === "") {
       // 1. Baris 635 (No. Urut 656) -> Agenda 613 (Pengawas Silang TKA)
@@ -700,8 +898,9 @@ function rapikanNomorAgendaKeluar() {
  * Otomatis mendeteksi & memindahkan baris Surat Keluar yang tersimpan melompat ke paling bawah
  * (melewati blok baris template kosong seperti No. Agenda 691 di baris 730 -> baris 713 / No. Urut 734)
  */
-function autoRelocateMisplacedSuratKeluar(sheet) {
+function autoRelocateMisplacedSuratKeluar(sheet, year) {
   if (!sheet) return "Sheet Surat Keluar tidak valid.";
+  const yr = resolveTargetYear(year);
   const lastRow = sheet.getLastRow();
   if (lastRow < 5) return "Data Surat Keluar masih sedikit.";
 
@@ -743,7 +942,7 @@ function autoRelocateMisplacedSuratKeluar(sheet) {
   }
 
   // Pengaman: pastikan celah kosong terdeteksi
-  if (lastEmptyIdx < 500 || misplacedItems.length > 100) {
+  if ((yr === "2026" && lastEmptyIdx < 500) || misplacedItems.length > 100) {
     return "Tidak ada baris nyasar di blok akhir yang perlu direlokasi.";
   }
 
@@ -845,10 +1044,10 @@ function autoRelocateMisplacedSuratKeluar(sheet) {
     }
   }
 
-  // Bersihkan sisa baris kosong hasil appendRow lama di ekor (> Baris 729 & No. Urut > 750) agar kembali rapi ke 729 baris
+  // Bersihkan sisa baris kosong hasil appendRow lama di ekor khusus sheet 2026 (> Baris 729 & No. Urut > 750)
   let extraTailDeleted = 0;
   let tailRow = sheet.getLastRow();
-  while (tailRow > 729 && extraTailDeleted < 15) {
+  while (yr === "2026" && tailRow > 729 && extraTailDeleted < 15) {
     const tailVals = sheet.getRange(tailRow, 1, 1, 14).getValues()[0];
     const tailUrut = Number(tailVals[0]);
     let tailHasData = false;
@@ -876,25 +1075,29 @@ function autoRelocateMisplacedSuratKeluar(sheet) {
   return "Berhasil merelokasi " + movedAgendas.length + " surat keluar (" + movedAgendas.join(", ") + ") ke posisi baris template yang benar!";
 }
 
-function perbaikiBarisSuratMasuk() {
+function perbaikiBarisSuratMasuk(year) {
+  const yr = resolveTargetYear(year);
   const ss = getTargetSpreadsheet();
-  const sheet = ss.getSheetByName(SHEET_SURAT_MASUK);
+  const sheet = getOrCreateYearSheet(ss, "masuk", yr, false);
   if (!sheet) {
-    Logger.log("Sheet tidak ditemukan: " + SHEET_SURAT_MASUK);
+    Logger.log("Sheet tidak ditemukan: " + getSheetNameByYear("masuk", yr));
     return "Sheet tidak ditemukan";
   }
-  const hasil = autoRelocateMisplacedSuratMasuk(sheet);
+  const hasil = autoRelocateMisplacedSuratMasuk(sheet, yr);
   Logger.log(hasil);
   return hasil;
 }
 
 /**
- * Otomatis memindahkan baris surat masuk yang tersimpan di baris bawah (baris >= 302)
- * kembali ke baris slot template yang benar di atas (misal No. Urut 215 dipindahkan ke baris 214)
- * dan menghapus baris salah/liar di bawah.
+ * Otomatis memindahkan baris surat masuk yang tersimpan di baris bawah (baris >= 302 khusus 2026)
+ * kembali ke baris slot template yang benar di atas dan menghapus baris liar kosong di bawah.
  */
-function autoRelocateMisplacedSuratMasuk(sheet) {
+function autoRelocateMisplacedSuratMasuk(sheet, year) {
   if (!sheet) return "Sheet tidak valid";
+  const yr = resolveTargetYear(year);
+  if (yr !== "2026") {
+    return "Sheet Surat Masuk " + yr + " sudah rapi.";
+  }
   const lastRow = sheet.getLastRow();
   // Template SURAT MASUK 2026 berakhir di baris 301 (No. Urut 300)
   if (lastRow <= 301) return "Tidak ada baris salah di bawah baris 301.";
@@ -1145,13 +1348,15 @@ function clearSingleSuratMasukRow(sheet, item, sheetValues) {
  * Helper: Pindai folder Google Drive "Surat Masuk 2026" & bandingkan dengan isi sheet SURAT MASUK 2026
  * untuk menemukan berkas Drive yang belum tampil / belum terpasang link-nya di sistem.
  */
-function listDriveMasukFilesPayload(ss) {
-  const fMasuk = getSuratMasukFolder();
+function listDriveMasukFilesPayload(ss, year) {
+  const yr = resolveTargetYear(year);
+  const fMasuk = getSuratMasukFolder(yr);
+  const folderLabel = getDriveSubfolderNameByYear("masuk", yr);
   if (!fMasuk) {
-    return { status: "error", message: "Folder Google Drive Surat Masuk 2026 tidak ditemukan!" };
+    return { status: "error", message: "Folder Google Drive " + folderLabel + " tidak ditemukan!" };
   }
 
-  const sheet = ss ? ss.getSheetByName(SHEET_SURAT_MASUK) : null;
+  const sheet = ss ? getOrCreateYearSheet(ss, "masuk", yr, false) : null;
   const linkedFileIds = {};
   const occupiedUruts = {};
   const emptyUruts = [];
@@ -1262,7 +1467,8 @@ function listDriveMasukFilesPayload(ss) {
  * Helper Bersama: Tempatkan dan tulis satu data surat masuk ke baris tepat di SURAT MASUK 2026
  * tanpa melompat atau menimpa nomor urut milik baris lain.
  */
-function upsertSingleSuratMasukRow(sheet, item, stateCtx) {
+function upsertSingleSuratMasukRow(sheet, item, stateCtx, year) {
+  const yr = resolveTargetYear(year);
   const reqNoUrut = item.no_urut ? String(item.no_urut).trim() : "";
   const reqNoAgenda = String(item.no_agenda || "-").trim() || "-";
   const reqPerihal = item.perihal ? String(item.perihal).trim() : "";
@@ -1276,9 +1482,11 @@ function upsertSingleSuratMasukRow(sheet, item, stateCtx) {
       item.fileBase64,
       stdMasukName,
       item.fileMime || "application/pdf",
-      "Surat Masuk 2026",
+      getDriveSubfolderNameByYear("masuk", yr),
       item.old_drive_url || "",
-      reqNoAgenda && reqNoAgenda !== "-" ? reqNoAgenda : reqNoUrut
+      reqNoAgenda && reqNoAgenda !== "-" ? reqNoAgenda : reqNoUrut,
+      undefined,
+      yr
     );
     if (!driveFileUrl) {
       throw new Error("Gagal mengunggah berkas ke Google Drive!");
@@ -1572,8 +1780,11 @@ function formatToIndoDate(val) {
  */
 function doGet(e) {
   const action = (e && e.parameter && e.parameter.action) || "ping";
+  const reqYear = resolveTargetYear(e && e.parameter && e.parameter.year);
   const needsLock = (
     action === "repair_dates" ||
+    action === "ensure_year_setup" || action === "get_year_config" ||
+    action === "get_drive_folders" || action === "setup_folders" ||
     action === "sync_drive_files_to_sheet" || action === "sinkron_drive_ke_sheet" || action === "sync_drive" ||
     action === "auto_fix_masuk" || action === "relocate_misplaced" || action === "perbaiki_baris_masuk" ||
     action === "clean_drive_duplicates" || action === "bersihkan_duplikat_drive" ||
@@ -1592,37 +1803,50 @@ function doGet(e) {
 
     if (action === "ping" || action === "repair_dates") {
       try {
-        repairDateCells(ss.getSheetByName(SHEET_SURAT_MASUK));
+        const sMasuk = getOrCreateYearSheet(ss, "masuk", reqYear, false);
+        if (sMasuk) repairDateCells(sMasuk, "masuk");
       } catch (e) { }
       return createJsonResponse({
         status: "success",
-        version: "3.14",
-        message: "Koneksi Google Apps Script SMA YWKA v3.14 Aktif & Siap!",
+        version: "3.15",
+        serverYear: String(new Date().getFullYear()),
+        year: reqYear,
+        message: "Koneksi Google Apps Script SMA YWKA v3.15 Aktif & Siap (Multi-Tahun 2026 & 2027)!",
         timestamp: new Date().toISOString(),
         spreadsheetName: ss.getName()
       });
     }
 
+    if (action === "ensure_year_setup" || action === "get_year_config") {
+      const cfg = setupYearResources(ss, reqYear);
+      return createJsonResponse(cfg);
+    }
+
     if (action === "get_drive_folders" || action === "setup_folders") {
-      const folders = setupDriveFolders();
+      const folders = setupDriveFolders(reqYear);
+      const sKeluar = getOrCreateYearSheet(ss, "keluar", reqYear, true);
+      const sMasuk = getOrCreateYearSheet(ss, "masuk", reqYear, true);
       return createJsonResponse({
         status: "success",
-        message: "Folder Google Drive Surat Keluar & Masuk siap!",
-        folders: folders
+        year: reqYear,
+        message: "Folder Google Drive & Sheet Tahun " + reqYear + " siap!",
+        folders: folders,
+        sheetKeluarGid: sKeluar ? String(sKeluar.getSheetId()) : "",
+        sheetMasukGid: sMasuk ? String(sMasuk.getSheetId()) : ""
       });
     }
 
     if (action === "sync_drive_files_to_sheet" || action === "sinkron_drive_ke_sheet" || action === "sync_drive") {
-      const resSync = sinkronkanBerkasDriveKeSpreadsheet();
+      const resSync = sinkronkanBerkasDriveKeSpreadsheet(reqYear);
       return createJsonResponse(resSync);
     }
 
     if (action === "list_drive_masuk_files") {
-      return createJsonResponse(listDriveMasukFilesPayload(ss));
+      return createJsonResponse(listDriveMasukFilesPayload(ss, reqYear));
     }
 
     if (action === "auto_fix_masuk" || action === "relocate_misplaced" || action === "perbaiki_baris_masuk") {
-      const msg = perbaikiBarisSuratMasuk();
+      const msg = perbaikiBarisSuratMasuk(reqYear);
       return createJsonResponse({
         status: "success",
         message: msg
@@ -1631,8 +1855,9 @@ function doGet(e) {
 
     if (action === "get_data") {
       const type = (e.parameter && e.parameter.type) || "keluar";
-      const sheetName = type === "masuk" ? SHEET_SURAT_MASUK : SHEET_SURAT_KELUAR;
-      const sheet = ss.getSheetByName(sheetName);
+      const autoCreate = (e.parameter && e.parameter.auto_create === "1") || (reqYear !== "2026");
+      const sheet = getOrCreateYearSheet(ss, type, reqYear, autoCreate);
+      const sheetName = getSheetNameByYear(type, reqYear);
 
       if (!sheet) {
         return createJsonResponse({ status: "error", message: "Sheet tidak ditemukan: " + sheetName });
@@ -1641,11 +1866,11 @@ function doGet(e) {
       // Otomatis rapikan baris jika ada data surat di bawah template
       if (type === "masuk") {
         try {
-          autoRelocateMisplacedSuratMasuk(sheet);
+          autoRelocateMisplacedSuratMasuk(sheet, reqYear);
         } catch (e) { }
       } else {
         try {
-          autoRelocateMisplacedSuratKeluar(sheet);
+          autoRelocateMisplacedSuratKeluar(sheet, reqYear);
         } catch (e) { }
       }
 
@@ -1664,19 +1889,25 @@ function doGet(e) {
         return copy;
       });
 
+      const targetDriveFolder = (type === "masuk") ? getSuratMasukFolder(reqYear) : getSuratKeluarFolder(reqYear);
+
       return createJsonResponse({
         status: "success",
+        year: reqYear,
         sheet: sheetName,
+        sheetGid: String(sheet.getSheetId()),
+        driveFolderUrl: targetDriveFolder ? targetDriveFolder.getUrl() : "",
         totalRows: rawValues.length,
         data: formattedRows
       });
     }
 
     if (action === "clean_drive_duplicates" || action === "bersihkan_duplikat_drive") {
-      const resDedup = bersihkanDuplikatDrive();
+      const resDedup = bersihkanDuplikatDrive(reqYear);
       return createJsonResponse({
         status: "success",
-        message: "Pembersihan berkas duplikat di Google Drive berhasil! " +
+        year: reqYear,
+        message: "Pembersihan berkas duplikat Tahun " + reqYear + " di Google Drive berhasil! " +
           resDedup.keluarDibersihkan + " berkas surat keluar dan " +
           resDedup.masukDibersihkan + " berkas surat masuk telah dibersihkan.",
         detail: resDedup
@@ -1684,7 +1915,7 @@ function doGet(e) {
     }
 
     if (action === "rapikan_agenda_keluar" || action === "auto_fix_keluar" || action === "perbaiki_baris_keluar") {
-      const msg = rapikanNomorAgendaKeluar();
+      const msg = rapikanNomorAgendaKeluar(reqYear);
       return createJsonResponse({
         status: "success",
         message: msg
@@ -1727,13 +1958,18 @@ function doPost(e) {
     }
 
     const action = payload.action;
+    const reqYear = resolveTargetYear(payload.year || payload.tahun || (e && e.parameter && e.parameter.year));
     const ss = getTargetSpreadsheet();
 
     // ==========================================
     // 0. PERBAIKI & RAPATKAN BARIS SURAT MASUK
     // ==========================================
+    if (action === "ensure_year_setup" || action === "get_year_config") {
+      return createJsonResponse(setupYearResources(ss, reqYear));
+    }
+
     if (action === "auto_fix_masuk" || action === "relocate_misplaced" || action === "perbaiki_baris_masuk") {
-      const msg = perbaikiBarisSuratMasuk();
+      const msg = perbaikiBarisSuratMasuk(reqYear);
       return createJsonResponse({
         status: "success",
         message: msg
@@ -1744,10 +1980,11 @@ function doPost(e) {
     // 0.B. BERSIHKAN DUPLIKAT DI GOOGLE DRIVE (SURAT KELUAR & MASUK)
     // ==========================================
     if (action === "clean_drive_duplicates" || action === "bersihkan_duplikat_drive") {
-      const resDedup = bersihkanDuplikatDrive();
+      const resDedup = bersihkanDuplikatDrive(reqYear);
       return createJsonResponse({
         status: "success",
-        message: "Pembersihan berkas duplikat di Google Drive berhasil! " +
+        year: reqYear,
+        message: "Pembersihan berkas duplikat Tahun " + reqYear + " di Google Drive berhasil! " +
           resDedup.keluarDibersihkan + " berkas surat keluar dan " +
           resDedup.masukDibersihkan + " berkas surat masuk telah dibersihkan.",
         detail: resDedup
@@ -1755,16 +1992,16 @@ function doPost(e) {
     }
 
     if (action === "sync_drive_files_to_sheet" || action === "sinkron_drive_ke_sheet" || action === "sync_drive") {
-      const resSync = sinkronkanBerkasDriveKeSpreadsheet();
+      const resSync = sinkronkanBerkasDriveKeSpreadsheet(reqYear);
       return createJsonResponse(resSync);
     }
 
     if (action === "list_drive_masuk_files") {
-      return createJsonResponse(listDriveMasukFilesPayload(ss));
+      return createJsonResponse(listDriveMasukFilesPayload(ss, reqYear));
     }
 
     if (action === "rapikan_agenda_keluar" || action === "auto_fix_keluar" || action === "perbaiki_baris_keluar") {
-      const msg = rapikanNomorAgendaKeluar();
+      const msg = rapikanNomorAgendaKeluar(reqYear);
       return createJsonResponse({
         status: "success",
         message: msg
@@ -1780,14 +2017,15 @@ function doPost(e) {
     // 1. SIMPAN SURAT KELUAR KE SPREADSHEET
     // ==========================================
     if (action === "create_surat_keluar") {
-      const sheet = ss.getSheetByName(SHEET_SURAT_KELUAR);
+      const sheetKeluarName = getSheetNameByYear("keluar", reqYear);
+      const sheet = getOrCreateYearSheet(ss, "keluar", reqYear, true);
       if (!sheet) {
-        return createJsonResponse({ status: "error", message: "Sheet " + SHEET_SURAT_KELUAR + " tidak ditemukan!" });
+        return createJsonResponse({ status: "error", message: "Sheet " + sheetKeluarName + " tidak ditemukan!" });
       }
 
-      // 0. Pastikan baris nyasar di bawah celah kosong template dirapikan terlebih dahulu (misal agenda 691 di baris 730 -> baris 713)
+      // 0. Pastikan baris nyasar di bawah celah kosong template dirapikan terlebih dahulu
       try {
-        autoRelocateMisplacedSuratKeluar(sheet);
+        autoRelocateMisplacedSuratKeluar(sheet, reqYear);
       } catch (eReloc) {
         Logger.log("Info pre-relocate create_surat_keluar: " + eReloc.toString());
       }
@@ -1803,15 +2041,17 @@ function doPost(e) {
           payload.fileBase64,
           stdKeluarName,
           payload.fileMime || "application/pdf",
-          "Surat Keluar 2026",
+          getDriveSubfolderNameByYear("keluar", reqYear),
           payload.old_drive_url || "",
-          noAgendaStr
+          noAgendaStr,
+          undefined,
+          reqYear
         );
       }
 
       const rawKode = payload.kode_klasifikasi || "421.3";
       const kodePrefix = rawKode.endsWith("/") ? rawKode : rawKode + "/";
-      const tahunSuffix = payload.tahun ? "/" + payload.tahun.replace("/", "").trim() : "/2026";
+      const tahunSuffix = payload.tahun ? "/" + payload.tahun.replace("/", "").trim() : ("/" + reqYear);
       const bulanRomawi = payload.bulan_romawi || "X";
       const perihal = payload.perihal || "";
       const dari = payload.dari || "Syarif Hasanudin, S.Pd., Gr., M.M.";
@@ -2004,7 +2244,8 @@ function doPost(e) {
 
       return createJsonResponse({
         status: "success",
-        version: "3.12",
+        version: "3.15",
+        year: reqYear,
         message: "Surat Keluar agenda " + noAgendaStr + " berhasil disimpan ke baris " + targetRowIndex + " di Spreadsheet & Drive!",
         no_agenda: noAgendaStr,
         is_checked: isChecked,
@@ -2018,9 +2259,10 @@ function doPost(e) {
     // 2. EDIT / PERBARUI DATA SURAT KELUAR
     // ==========================================
     if (action === "edit_surat_keluar") {
-      const sheet = ss.getSheetByName(SHEET_SURAT_KELUAR);
+      const sheetKeluarName = getSheetNameByYear("keluar", reqYear);
+      const sheet = getOrCreateYearSheet(ss, "keluar", reqYear, true);
       if (!sheet) {
-        return createJsonResponse({ status: "error", message: "Sheet " + SHEET_SURAT_KELUAR + " tidak ditemukan!" });
+        return createJsonResponse({ status: "error", message: "Sheet " + sheetKeluarName + " tidak ditemukan!" });
       }
 
       const oldAgendaStr = String(payload.old_no_agenda || payload.no_agenda || "").trim();
@@ -2112,10 +2354,11 @@ function doPost(e) {
           payload.fileBase64,
           stdEditKeluarName,
           payload.fileMime || "application/pdf",
-          "Surat Keluar 2026",
+          getDriveSubfolderNameByYear("keluar", reqYear),
           oldDriveUrl,
           newAgendaStr,
-          oldAgendaStr
+          oldAgendaStr,
+          reqYear
         );
         if (!driveFileUrl) {
           return createJsonResponse({ status: "error", message: "Gagal mengunggah berkas pengganti ke Google Drive; data lama tetap dipertahankan." });
@@ -2137,7 +2380,7 @@ function doPost(e) {
       if (targetRowIndex > 0) {
         const rawKode = payload.kode_klasifikasi || "421.3";
         const kodePrefix = rawKode.endsWith("/") ? rawKode : rawKode + "/";
-        const tahunSuffix = payload.tahun ? "/" + payload.tahun.replace("/", "").trim() : "/2026";
+        const tahunSuffix = payload.tahun ? "/" + payload.tahun.replace("/", "").trim() : ("/" + reqYear);
         const bulanRomawi = payload.bulan_romawi || "X";
         const tglSurat = formatToIndoDate(payload.tanggal_surat || "");
 
@@ -2193,9 +2436,10 @@ function doPost(e) {
     // 2.B. BATCH EDIT SURAT KELUAR (UPDATE MASSAL KODE KLASIFIKASI, TGL, DLL)
     // ==========================================
     if (action === "batch_edit_surat_keluar") {
-      const sheet = ss.getSheetByName(SHEET_SURAT_KELUAR);
+      const sheetKeluarName = getSheetNameByYear("keluar", reqYear);
+      const sheet = getOrCreateYearSheet(ss, "keluar", reqYear, true);
       if (!sheet) {
-        return createJsonResponse({ status: "error", message: "Sheet " + SHEET_SURAT_KELUAR + " tidak ditemukan!" });
+        return createJsonResponse({ status: "error", message: "Sheet " + sheetKeluarName + " tidak ditemukan!" });
       }
 
       const updates = payload.updates || [];
@@ -2311,7 +2555,7 @@ function doPost(e) {
 
             // 3. Bersihkan juga duplikat berkas di folder Surat Keluar dengan pencocokan awalan nomor agenda yang ketat
             try {
-              const targetFolderKeluar = getSuratKeluarFolder();
+              const targetFolderKeluar = getSuratKeluarFolder(reqYear);
               const agRegex = buildStrictAgendaFileRegex(targetAgenda);
               if (targetFolderKeluar && agRegex) {
                 const fIter = targetFolderKeluar.getFiles();
@@ -2352,9 +2596,10 @@ function doPost(e) {
     // 3. UPLOAD BERKAS SURAT KELUAR LANGSUNG KE DRIVE PER AGENDA
     // ==========================================
     if (action === "upload_lampiran_keluar") {
-      const sheet = ss.getSheetByName(SHEET_SURAT_KELUAR);
+      const sheetKeluarName = getSheetNameByYear("keluar", reqYear);
+      const sheet = getOrCreateYearSheet(ss, "keluar", reqYear, true);
       if (!sheet) {
-        return createJsonResponse({ status: "error", message: "Sheet " + SHEET_SURAT_KELUAR + " tidak ditemukan!" });
+        return createJsonResponse({ status: "error", message: "Sheet " + sheetKeluarName + " tidak ditemukan!" });
       }
 
       const noAgendaStr = String(payload.no_agenda || "").trim();
@@ -2388,9 +2633,11 @@ function doPost(e) {
         payload.fileBase64,
         stdLampKeluarName,
         payload.fileMime || "application/pdf",
-        "Surat Keluar 2026",
+        getDriveSubfolderNameByYear("keluar", reqYear),
         oldDriveUrl,
-        noAgendaStr
+        noAgendaStr,
+        undefined,
+        reqYear
       );
 
       if (!driveUrl) {
@@ -2418,9 +2665,10 @@ function doPost(e) {
     // 4. HAPUS / RESET DATA SURAT KELUAR PER AGENDA
     // ==========================================
     if (action === "delete_surat_keluar") {
-      const sheet = ss.getSheetByName(SHEET_SURAT_KELUAR);
+      const sheetKeluarName = getSheetNameByYear("keluar", reqYear);
+      const sheet = getOrCreateYearSheet(ss, "keluar", reqYear, false);
       if (!sheet) {
-        return createJsonResponse({ status: "error", message: "Sheet " + SHEET_SURAT_KELUAR + " tidak ditemukan!" });
+        return createJsonResponse({ status: "error", message: "Sheet " + sheetKeluarName + " tidak ditemukan!" });
       }
 
       const noAgendaStr = String(payload.no_agenda || "").trim();
@@ -2470,17 +2718,18 @@ function doPost(e) {
     }
 
     // ==========================================
-    // 5. SIMPAN SURAT MASUK KE SPREADSHEET (MENGIKUTI FORMAT SURAT MASUK 2026)
+    // 5. SIMPAN SURAT MASUK KE SPREADSHEET
     // ==========================================
     if (action === "create_surat_masuk") {
-      const sheet = ss.getSheetByName(SHEET_SURAT_MASUK);
+      const sheetMasukName = getSheetNameByYear("masuk", reqYear);
+      const sheet = getOrCreateYearSheet(ss, "masuk", reqYear, true);
       if (!sheet) {
-        return createJsonResponse({ status: "error", message: "Sheet " + SHEET_SURAT_MASUK + " tidak ditemukan!" });
+        return createJsonResponse({ status: "error", message: "Sheet " + sheetMasukName + " tidak ditemukan!" });
       }
 
       const curLastRow = sheet.getLastRow();
-      // Bersihkan hanya baris liar yang benar-benar kosong seluruhnya tanpa No. Urut di bawah baris 302
-      if (curLastRow > 302) {
+      // Bersihkan hanya baris liar yang benar-benar kosong seluruhnya tanpa No. Urut di bawah baris 302 (khusus sheet 2026)
+      if (reqYear === "2026" && curLastRow > 302) {
         for (let r = curLastRow; r > 302; r--) {
           const checkColA = String(sheet.getRange(r, 1).getValue()).trim();
           const checkColB = String(sheet.getRange(r, 2).getValue()).trim();
@@ -2495,7 +2744,7 @@ function doPost(e) {
       }
 
       const actualLastRow = sheet.getLastRow();
-      const endRowScan = Math.max(actualLastRow, 301);
+      const endRowScan = reqYear === "2026" ? Math.max(actualLastRow, 301) : Math.max(actualLastRow, 2);
       const totalScan = Math.max(endRowScan - 1, 1);
       const rangeData = sheet.getRange(2, 1, totalScan, 10).getValues();
 
@@ -2519,7 +2768,7 @@ function doPost(e) {
       };
 
       try {
-        const resUpsert = upsertSingleSuratMasukRow(sheet, payload, stateCtx);
+        const resUpsert = upsertSingleSuratMasukRow(sheet, payload, stateCtx, reqYear);
         return createJsonResponse({
           status: "success",
           message: "Surat Masuk no. urut " + resUpsert.no_urut + " berhasil disimpan ke baris yang tepat (" + resUpsert.target_row + ") di Spreadsheet & Drive!",
@@ -2540,9 +2789,10 @@ function doPost(e) {
     // 5.B. IMPOR BATCH SURAT MASUK DARI FILE GOOGLE DRIVE YANG SUDAH ADA
     // ==========================================
     if (action === "import_drive_masuk_batch") {
-      const sheet = ss.getSheetByName(SHEET_SURAT_MASUK);
+      const sheetMasukName = getSheetNameByYear("masuk", reqYear);
+      const sheet = getOrCreateYearSheet(ss, "masuk", reqYear, true);
       if (!sheet) {
-        return createJsonResponse({ status: "error", message: "Sheet " + SHEET_SURAT_MASUK + " tidak ditemukan!" });
+        return createJsonResponse({ status: "error", message: "Sheet " + sheetMasukName + " tidak ditemukan!" });
       }
 
       const items = Array.isArray(payload.items) ? payload.items : [];
@@ -2551,7 +2801,7 @@ function doPost(e) {
       }
 
       const actualLastRow = sheet.getLastRow();
-      const endRowScan = Math.max(actualLastRow, 301);
+      const endRowScan = reqYear === "2026" ? Math.max(actualLastRow, 301) : Math.max(actualLastRow, 2);
       const totalScan = Math.max(endRowScan - 1, 1);
       const rangeData = sheet.getRange(2, 1, totalScan, 10).getValues();
 
@@ -2581,7 +2831,7 @@ function doPost(e) {
       for (let idx = 0; idx < items.length; idx++) {
         const item = items[idx] || {};
         try {
-          const resUpsert = upsertSingleSuratMasukRow(sheet, item, stateCtx);
+          const resUpsert = upsertSingleSuratMasukRow(sheet, item, stateCtx, reqYear);
           importedCount++;
           results.push({
             id: item.id || "",
@@ -2617,9 +2867,10 @@ function doPost(e) {
     // 6. EDIT / PERBARUI DATA SURAT MASUK
     // ==========================================
     if (action === "edit_surat_masuk") {
-      const sheet = ss.getSheetByName(SHEET_SURAT_MASUK);
+      const sheetMasukName = getSheetNameByYear("masuk", reqYear);
+      const sheet = getOrCreateYearSheet(ss, "masuk", reqYear, true);
       if (!sheet) {
-        return createJsonResponse({ status: "error", message: "Sheet " + SHEET_SURAT_MASUK + " tidak ditemukan!" });
+        return createJsonResponse({ status: "error", message: "Sheet " + sheetMasukName + " tidak ditemukan!" });
       }
 
       const oldAgendaStr = String(payload.old_no_agenda || payload.no_agenda || "").trim();
@@ -2627,7 +2878,7 @@ function doPost(e) {
       const newAgendaStr = String(payload.no_agenda || oldAgendaStr).trim();
       const newNoUrutStr = String(payload.no_urut || oldNoUrutStr).trim();
 
-      const scanLimit = Math.max(sheet.getLastRow(), 310);
+      const scanLimit = Math.max(sheet.getLastRow(), reqYear === "2026" ? 310 : 2);
       let foundRow = -1;
       if (payload.row_index && Number(payload.row_index) >= 2 && Number(payload.row_index) <= sheet.getLastRow()) {
         foundRow = Number(payload.row_index);
@@ -2683,9 +2934,11 @@ function doPost(e) {
           payload.fileBase64,
           stdEditMasukName,
           payload.fileMime || "application/pdf",
-          "Surat Masuk 2026",
+          getDriveSubfolderNameByYear("masuk", reqYear),
           oldDriveUrl,
-          newAgendaStr || oldAgendaStr || newNoUrutStr
+          newAgendaStr || oldAgendaStr || newNoUrutStr,
+          undefined,
+          reqYear
         );
         if (!driveFileUrl) {
           return createJsonResponse({ status: "error", message: "Gagal mengunggah berkas pengganti ke Google Drive; data lama tetap dipertahankan." });
@@ -2739,9 +2992,10 @@ function doPost(e) {
     // 7. UPLOAD BERKAS SURAT MASUK KE DRIVE PER AGENDA
     // ==========================================
     if (action === "upload_lampiran_masuk") {
-      const sheet = ss.getSheetByName(SHEET_SURAT_MASUK);
+      const sheetMasukName = getSheetNameByYear("masuk", reqYear);
+      const sheet = getOrCreateYearSheet(ss, "masuk", reqYear, true);
       if (!sheet) {
-        return createJsonResponse({ status: "error", message: "Sheet " + SHEET_SURAT_MASUK + " tidak ditemukan!" });
+        return createJsonResponse({ status: "error", message: "Sheet " + sheetMasukName + " tidak ditemukan!" });
       }
 
       const noAgendaStr = String(payload.no_agenda || "").trim();
@@ -2752,7 +3006,7 @@ function doPost(e) {
         return createJsonResponse({ status: "error", message: "Berkas upload tidak ditemukan!" });
       }
 
-      const lastRow = Math.max(sheet.getLastRow(), 302);
+      const lastRow = Math.max(sheet.getLastRow(), reqYear === "2026" ? 302 : 2);
       let foundRow = -1;
       let existingLampiran = "";
 
@@ -2811,9 +3065,11 @@ function doPost(e) {
         payload.fileBase64,
         stdLampMasukName,
         payload.fileMime || "application/pdf",
-        "Surat Masuk 2026",
+        getDriveSubfolderNameByYear("masuk", reqYear),
         oldDriveUrl,
-        noUrutStr ? ("No " + noUrutStr + (noAgendaStr && noAgendaStr !== "-" ? " - " + noAgendaStr : "")) : noAgendaStr
+        noUrutStr ? ("No " + noUrutStr + (noAgendaStr && noAgendaStr !== "-" ? " - " + noAgendaStr : "")) : noAgendaStr,
+        undefined,
+        reqYear
       );
 
       if (!driveUrl) {
@@ -2840,8 +3096,8 @@ function doPost(e) {
     // ==========================================
     if (action === "delete_lampiran_drive" || action === "delete_drive_file") {
       const isMasuk = (String(payload.type).toLowerCase() === "masuk");
-      const targetSheetName = isMasuk ? SHEET_SURAT_MASUK : SHEET_SURAT_KELUAR;
-      const sheet = ss.getSheetByName(targetSheetName);
+      const targetSheetName = getSheetNameByYear(isMasuk ? "masuk" : "keluar", reqYear);
+      const sheet = getOrCreateYearSheet(ss, isMasuk ? "masuk" : "keluar", reqYear, false);
       if (!sheet) {
         return createJsonResponse({ status: "error", message: "Sheet " + targetSheetName + " tidak ditemukan!" });
       }
@@ -2849,7 +3105,7 @@ function doPost(e) {
       const noAgendaStr = String(payload.no_agenda || "").trim();
       const noUrutStr = String(payload.no_urut || "").trim();
       const rowIndex = payload.row_index ? parseInt(payload.row_index, 10) : -1;
-      const lastRow = Math.max(sheet.getLastRow(), isMasuk ? 302 : 4);
+      const lastRow = Math.max(sheet.getLastRow(), isMasuk ? (reqYear === "2026" ? 302 : 2) : 4);
       let foundRow = -1;
       let existingLampiran = "";
 
@@ -2914,9 +3170,10 @@ function doPost(e) {
     // 8. HAPUS DATA SURAT MASUK (CLEAR-ONLY ISINYA SAJA, TANPA MENGHAPUS BARIS & NO. URUT)
     // ==========================================
     if (action === "delete_surat_masuk") {
-      const sheet = ss.getSheetByName(SHEET_SURAT_MASUK);
+      const sheetMasukName = getSheetNameByYear("masuk", reqYear);
+      const sheet = getOrCreateYearSheet(ss, "masuk", reqYear, false);
       if (!sheet) {
-        return createJsonResponse({ status: "error", message: "Sheet " + SHEET_SURAT_MASUK + " tidak ditemukan!" });
+        return createJsonResponse({ status: "error", message: "Sheet " + sheetMasukName + " tidak ditemukan!" });
       }
 
       const resClear = clearSingleSuratMasukRow(sheet, payload);
@@ -2945,9 +3202,10 @@ function doPost(e) {
     // 8.B. HAPUS BATCH SURAT MASUK MODE SELECTED (CLEAR-ONLY + TRASH DRIVE)
     // ==========================================
     if (action === "delete_batch_surat_masuk") {
-      const sheet = ss.getSheetByName(SHEET_SURAT_MASUK);
+      const sheetMasukName = getSheetNameByYear("masuk", reqYear);
+      const sheet = getOrCreateYearSheet(ss, "masuk", reqYear, false);
       if (!sheet) {
-        return createJsonResponse({ status: "error", message: "Sheet " + SHEET_SURAT_MASUK + " tidak ditemukan!" });
+        return createJsonResponse({ status: "error", message: "Sheet " + sheetMasukName + " tidak ditemukan!" });
       }
 
       const items = Array.isArray(payload.items) ? payload.items : [];
@@ -2994,13 +3252,14 @@ function doPost(e) {
     // ==========================================
 
     if (action === "clean_duplicates" || action === "clean_duplicate_surat_masuk") {
-      const sheet = ss.getSheetByName(SHEET_SURAT_MASUK);
+      const sheetMasukName = getSheetNameByYear("masuk", reqYear);
+      const sheet = getOrCreateYearSheet(ss, "masuk", reqYear, false);
       if (!sheet) {
-        return createJsonResponse({ status: "error", message: "Sheet " + SHEET_SURAT_MASUK + " tidak ditemukan!" });
+        return createJsonResponse({ status: "error", message: "Sheet " + sheetMasukName + " tidak ditemukan!" });
       }
 
       // 1. Relokasi otomatis jika ada baris surat di bawah template ke slot yang benar di atas
-      autoRelocateMisplacedSuratMasuk(sheet);
+      autoRelocateMisplacedSuratMasuk(sheet, reqYear);
 
       const lastRow = sheet.getLastRow();
       var removedCount = 0;
@@ -3041,8 +3300,8 @@ function doPost(e) {
           } catch (e) { }
         }
 
-        // Hapus baris trailing yang benar-benar kosong di bawah 302 (jangan hapus surat valid > 300)
-        if (sheet.getLastRow() > 302) {
+        // Hapus baris trailing yang benar-benar kosong di bawah 302 khusus sheet 2026 (jangan hapus surat valid > 300)
+        if (reqYear === "2026" && sheet.getLastRow() > 302) {
           for (var ex = sheet.getLastRow(); ex > 302; ex--) {
             var exRow = sheet.getRange(ex, 1, 1, 5).getValues()[0];
             var exUrut = String(exRow[0] || "").trim();
@@ -3078,57 +3337,23 @@ function doPost(e) {
  * Fungsi: Membuat/Menyiapkan Folder Google Drive Khusus Surat Keluar & Surat Masuk
  * (Bisa dijalankan langsung di Apps Script editor via tombol Run)
  */
-function setupDriveFolders() {
-  let mainFolder;
-  try {
-    mainFolder = DriveApp.getFolderById(FOLDER_DRIVE_ID);
-  } catch (e) {
-    const folderIter = DriveApp.getFoldersByName(FOLDER_DRIVE_UTAMA);
-    if (folderIter.hasNext()) {
-      mainFolder = folderIter.next();
-    } else {
-      mainFolder = DriveApp.createFolder(FOLDER_DRIVE_UTAMA);
-    }
-  }
-
-  // Folder Surat Keluar 2026
-  let folderKeluar;
-  const iterKeluar = mainFolder.getFoldersByName("Surat Keluar 2026");
-  if (iterKeluar.hasNext()) {
-    folderKeluar = iterKeluar.next();
-  } else {
-    folderKeluar = mainFolder.createFolder("Surat Keluar 2026");
-  }
-  try {
-    folderKeluar.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-  } catch (e) {
-    Logger.log("Info: Folder Surat Keluar 2026 mewarisi hak akses folder induk.");
-  }
-
-  // Folder Surat Masuk 2026
-  let folderMasuk;
-  const iterMasuk = mainFolder.getFoldersByName("Surat Masuk 2026");
-  if (iterMasuk.hasNext()) {
-    folderMasuk = iterMasuk.next();
-  } else {
-    folderMasuk = mainFolder.createFolder("Surat Masuk 2026");
-  }
-  try {
-    folderMasuk.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-  } catch (e) {
-    Logger.log("Info: Folder Surat Masuk 2026 mewarisi hak akses folder induk.");
-  }
+function setupDriveFolders(year) {
+  const yr = resolveTargetYear(year);
+  const mainFolder = getMainArchiveFolder();
+  const folderKeluar = getOrCreateDriveSubfolder("keluar", yr, true);
+  const folderMasuk = getOrCreateDriveSubfolder("masuk", yr, true);
 
   Logger.log("=================================================");
-  Logger.log("? FOLDER GOOGLE DRIVE BERHASIL DISIAPKAN!");
-  Logger.log("?? Folder Surat Keluar 2026 : " + folderKeluar.getUrl());
-  Logger.log("?? Folder Surat Masuk 2026  : " + folderMasuk.getUrl());
+  Logger.log("✅ FOLDER GOOGLE DRIVE TAHUN " + yr + " BERHASIL DISIAPKAN!");
+  Logger.log("📁 Folder " + getDriveSubfolderNameByYear("keluar", yr) + " : " + (folderKeluar ? folderKeluar.getUrl() : "-"));
+  Logger.log("📁 Folder " + getDriveSubfolderNameByYear("masuk", yr) + "  : " + (folderMasuk ? folderMasuk.getUrl() : "-"));
   Logger.log("=================================================");
 
   return {
+    year: yr,
     mainFolderUrl: mainFolder.getUrl(),
-    suratKeluarUrl: folderKeluar.getUrl(),
-    suratMasukUrl: folderMasuk.getUrl()
+    suratKeluarUrl: folderKeluar ? folderKeluar.getUrl() : mainFolder.getUrl(),
+    suratMasukUrl: folderMasuk ? folderMasuk.getUrl() : mainFolder.getUrl()
   };
 }
 
@@ -3280,7 +3505,7 @@ function formatStandardDriveFileNameGas(no, perihal, origFileName, mimeType) {
  * - Membersihkan berkas di folder yang memiliki nomor agenda yang sama (misal "No. 619 ")
  * Sehingga tidak pernah ada 2 file ganda/kembar di Google Drive!
  */
-function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName, oldFileUrl, agendaNumber, oldAgendaNumber) {
+function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName, oldFileUrl, agendaNumber, oldAgendaNumber, year) {
   try {
     if (!base64Data || !isAllowedUploadFile(mimeType, fileName)) {
       Logger.log("Ditolak: Tipe berkas tidak diizinkan untuk diunggah (" + mimeType + " / " + fileName + ")");
@@ -3293,11 +3518,13 @@ function uploadFileToGoogleDrive(base64Data, fileName, mimeType, subfolderName, 
       return "";
     }
 
+    const subLower = String(subfolderName || "").toLowerCase();
+    const inferredYear = resolveTargetYear(year || subfolderName);
     let targetFolder = null;
-    if (subfolderName === "Surat Keluar 2026") {
-      targetFolder = getSuratKeluarFolder();
-    } else if (subfolderName === "Surat Masuk 2026") {
-      targetFolder = getSuratMasukFolder();
+    if (subLower.indexOf("keluar") !== -1) {
+      targetFolder = getSuratKeluarFolder(inferredYear);
+    } else if (subLower.indexOf("masuk") !== -1) {
+      targetFolder = getSuratMasukFolder(inferredYear);
     }
 
     if (!targetFolder) {
