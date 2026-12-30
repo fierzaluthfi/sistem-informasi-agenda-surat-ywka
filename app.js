@@ -35,12 +35,12 @@ const YEAR_DEFAULTS = {
     driveMasukUrl: "https://drive.google.com/drive/folders/11QCXz3fc9TCr993YIWIrH5JPwBr3my2W"
   },
   "2027": {
-    gidKeluar: "",
-    gidMasuk: "",
+    gidKeluar: "400844090",
+    gidMasuk: "941509641",
     sheetKeluar: "SURAT KELUAR 2027",
     sheetMasuk: "SURAT MASUK 2027",
-    driveKeluarUrl: "https://drive.google.com/drive/folders/1e3YGwqV7cK0f7LVGyyxClgC7hTtVEL8A",
-    driveMasukUrl: "https://drive.google.com/drive/folders/1e3YGwqV7cK0f7LVGyyxClgC7hTtVEL8A"
+    driveKeluarUrl: "https://drive.google.com/drive/folders/16WaXub3F8WiYWhCVqlbcLYObDUUak9iF",
+    driveMasukUrl: "https://drive.google.com/drive/folders/1u7PN6C51yItomGT8fEF3oj-J1AMLQlHp"
   }
 };
 
