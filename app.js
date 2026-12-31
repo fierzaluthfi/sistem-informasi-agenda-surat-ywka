@@ -8,7 +8,7 @@
 // Pembersihan Cache Versi Baru Otomatis (Mencegah Stale Corrupted LocalStorage)
 (function () {
   try {
-    const CURRENT_VERSION = "3.36";
+    const CURRENT_VERSION = "3.37";
     const savedVersion = localStorage.getItem("sias_app_version");
     if (savedVersion !== CURRENT_VERSION) {
       localStorage.removeItem("cache_surat_masuk_2026");
@@ -1319,6 +1319,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   // 2. Inisialisasi Komponen UI dengan Pelindung Error (Safe Execution)
+  try { initThemeModule(); } catch (e) { console.error("Error initThemeModule:", e); }
   try { initYearSwitcher(); } catch (e) { console.error("Error initYearSwitcher:", e); }
   try { scheduleNewYearRollover(); } catch (e) { console.error("Error scheduleNewYearRollover:", e); }
   try { initDateDefaults(); } catch (e) { console.error("Error initDateDefaults:", e); }
@@ -13693,6 +13694,61 @@ function initPwaServiceWorker() {
     const banner = document.getElementById("pwaInstallBanner");
     if (banner) banner.style.display = "none";
   });
+}
+
+function applyTheme(theme) {
+  const nextTheme = theme === "dark" ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", nextTheme);
+  try {
+    localStorage.setItem("sias_theme", nextTheme);
+  } catch (e) {}
+
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) {
+    metaTheme.setAttribute("content", nextTheme === "dark" ? "#0b1120" : "#002b80");
+  }
+
+  const isDark = nextTheme === "dark";
+  const topBtn = document.getElementById("btnThemeToggle");
+  const topIcon = document.getElementById("themeToggleIcon");
+  const topLabel = document.getElementById("themeToggleLabel");
+  if (topBtn) {
+    topBtn.title = isDark ? "Ubah ke Light Mode (Terang)" : "Ubah ke Dark Mode (Gelap)";
+  }
+  if (topIcon) {
+    topIcon.className = isDark ? "fa-solid fa-sun" : "fa-solid fa-moon";
+  }
+  if (topLabel) {
+    topLabel.textContent = isDark ? "Light" : "Dark";
+  }
+
+  const loginBtn = document.getElementById("btnLoginThemeToggle");
+  if (loginBtn) {
+    const icon = loginBtn.querySelector("i");
+    const span = loginBtn.querySelector("span");
+    if (icon) icon.className = isDark ? "fa-solid fa-sun" : "fa-solid fa-moon";
+    if (span) span.textContent = isDark ? "Light Mode" : "Dark Mode";
+  }
+}
+
+function initThemeModule() {
+  let savedTheme = "light";
+  try {
+    savedTheme = localStorage.getItem("sias_theme") || "light";
+  } catch (e) {}
+  applyTheme(savedTheme);
+
+  const toggleHandler = () => {
+    const current = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+    const next = current === "dark" ? "light" : "dark";
+    applyTheme(next);
+  };
+
+  const topBtn = document.getElementById("btnThemeToggle");
+  if (topBtn) topBtn.addEventListener("click", toggleHandler);
+
+  const loginBtn = document.getElementById("btnLoginThemeToggle");
+  if (loginBtn) loginBtn.addEventListener("click", toggleHandler);
 }
 
 function triggerPwaInstall() {

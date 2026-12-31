@@ -4706,10 +4706,586 @@ body {
 
 @media print {
   .year-switcher-card,
-  .top-year-pill {
+  .top-year-pill,
+  .btn-theme-toggle,
+  .btn-login-theme-toggle {
     display: none !important;
   }
 }
+
+/* ===================================================================
+   DYNAMIC RESPONSIVE LAYOUT (100% ZOOM MONITOR KECIL) & DARK MODE
+   =================================================================== */
+
+/* Perapihan Global Spacing & Wrapping agar Tidak Mepet */
+.top-navbar {
+  min-height: 68px;
+  height: auto;
+  padding: 10px clamp(14px, 2vw, 28px);
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.top-nav-left {
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.breadcrumb {
+  flex-wrap: wrap;
+  row-gap: 3px;
+  line-height: 1.35;
+}
+
+.top-nav-right {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.panel-actions {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.form-actions-bar {
+  flex-wrap: wrap;
+}
+
+.content-body {
+  padding: clamp(16px, 2vw, 28px);
+}
+
+.panel-card {
+  padding: clamp(16px, 1.8vw, 24px);
+}
+
+.data-table th,
+.data-table td {
+  line-height: 1.45;
+}
+
+.perihal-cell {
+  min-width: 190px;
+}
+
+.login-card {
+  padding: clamp(24px, 4vw, 38px) clamp(20px, 4vw, 34px) 24px;
+}
+
+/* Breakpoint Monitor Laptop / Resolusi Menengah (<= 1440px & <= 1280px pada zoom 100%) */
+@media (max-width: 1440px) {
+  .sidebar {
+    width: 244px;
+  }
+
+  .main-wrapper {
+    margin-left: 244px;
+  }
+
+  .top-nav-right .btn {
+    padding: 7px 12px;
+    font-size: 12.5px;
+  }
+
+  .quick-stats-pill {
+    padding: 5px 11px;
+    font-size: 11.5px;
+  }
+}
+
+@media (max-width: 1280px) {
+  .sidebar {
+    width: 230px;
+  }
+
+  .main-wrapper {
+    margin-left: 230px;
+  }
+
+  .stats-grid {
+    grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+
+  .stat-card {
+    padding: 16px;
+    gap: 12px;
+  }
+
+  .stat-icon {
+    width: 44px;
+    height: 44px;
+    font-size: 19px;
+  }
+
+  .stat-value {
+    font-size: 21px;
+  }
+
+  .data-table th,
+  .data-table td {
+    padding: 10px 11px;
+    font-size: 12.5px;
+  }
+
+  .generator-container,
+  .connection-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .top-nav-right .btn-drive-nav span,
+  .theme-toggle-label {
+    display: none;
+  }
+}
+
+@media (max-width: 1080px) {
+  .sidebar {
+    transform: translateX(-100%);
+  }
+
+  .sidebar.show {
+    transform: translateX(0);
+  }
+
+  .mobile-close-btn,
+  .mobile-menu-btn {
+    display: inline-flex;
+  }
+
+  .main-wrapper {
+    margin-left: 0;
+  }
+
+  .stats-overview-grid,
+  .vercel-steps-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .top-navbar {
+    padding: 10px 14px;
+  }
+
+  .user-profile-topbar {
+    gap: 6px;
+    padding: 4px 6px;
+  }
+
+  .btn-login-theme-toggle {
+    top: 14px;
+    right: 14px;
+    padding: 7px 12px;
+    font-size: 12px;
+  }
+}
+
+/* Tombol Toggle Dark / Light Mode */
+.btn-theme-toggle {
+  background-color: var(--bg-page);
+  color: var(--text-main);
+  border: 1px solid var(--border-color);
+  padding: 7px 12px;
+  font-size: 12.5px;
+  font-weight: 700;
+  border-radius: var(--radius-md);
+}
+
+.btn-theme-toggle:hover {
+  background-color: var(--primary-light);
+  color: var(--primary);
+  border-color: var(--primary-border);
+}
+
+.btn-login-theme-toggle {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: 20;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  border-radius: var(--radius-full);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(15, 23, 42, 0.65);
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: var(--transition);
+}
+
+.btn-login-theme-toggle:hover {
+  background: rgba(30, 41, 59, 0.9);
+  border-color: rgba(255, 255, 255, 0.45);
+  transform: translateY(-1px);
+}
+
+/* ================= DARK MODE THEME ================= */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --primary: #3b82f6;
+  --primary-hover: #60a5fa;
+  --primary-light: rgba(59, 130, 246, 0.16);
+  --primary-border: rgba(96, 165, 250, 0.35);
+
+  --secondary: #cbd5e1;
+  --secondary-hover: #e2e8f0;
+  --secondary-light: #1e293b;
+
+  --success: #22c55e;
+  --success-dark: #4ade80;
+  --success-light: rgba(34, 197, 94, 0.16);
+
+  --amber: #fbbf24;
+  --amber-light: rgba(245, 158, 11, 0.16);
+
+  --purple: #a78bfa;
+  --purple-light: rgba(139, 92, 246, 0.16);
+
+  --danger: #f87171;
+  --danger-light: rgba(239, 68, 68, 0.16);
+
+  --bg-page: #0b1120;
+  --bg-surface: #111827;
+  --bg-card: #111827;
+
+  --text-main: #f1f5f9;
+  --text-muted: #94a3b8;
+  --text-light: #94a3b8;
+
+  --border-color: #243045;
+  --border-light: #1e293b;
+}
+
+html[data-theme="dark"] body {
+  background: radial-gradient(circle at top right, #16223b 0%, #0b1120 48%, #070c17 100%);
+  color: var(--text-main);
+}
+
+html[data-theme="dark"] .top-navbar {
+  background: rgba(17, 24, 39, 0.9);
+  border-bottom-color: var(--border-color);
+  box-shadow: 0 2px 14px rgba(0, 0, 0, 0.35);
+}
+
+html[data-theme="dark"] .stat-card,
+html[data-theme="dark"] .panel-card,
+html[data-theme="dark"] .modal-dialog,
+html[data-theme="dark"] .pwa-banner-card {
+  background-color: var(--bg-surface);
+  border-color: var(--border-color);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+html[data-theme="dark"] .stat-card:hover {
+  border-color: #3b4f73;
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.45);
+}
+
+html[data-theme="dark"] .quick-stats-pill,
+html[data-theme="dark"] .user-profile-topbar,
+html[data-theme="dark"] .top-year-pill,
+html[data-theme="dark"] .template-selector-section,
+html[data-theme="dark"] .chart-box,
+html[data-theme="dark"] .input-readonly-box,
+html[data-theme="dark"] .vercel-step-box,
+html[data-theme="dark"] .bg-highlight,
+html[data-theme="dark"] .batch-toolbar-row,
+html[data-theme="dark"] .batch-edit-controls-card,
+html[data-theme="dark"] .batch-print-scope-bar,
+html[data-theme="dark"] .batch-download-progress-wrap {
+  background-color: #162033;
+  border-color: var(--border-color);
+  color: var(--text-main);
+}
+
+html[data-theme="dark"] .user-name-title,
+html[data-theme="dark"] .batch-edit-subtitle,
+html[data-theme="dark"] .panel-title,
+html[data-theme="dark"] .modal-title {
+  color: var(--text-main);
+}
+
+html[data-theme="dark"] .user-avatar-badge {
+  background: rgba(59, 130, 246, 0.18);
+  color: #60a5fa;
+  border-color: rgba(96, 165, 250, 0.35);
+}
+
+html[data-theme="dark"] .top-year-btn {
+  color: #cbd5e1;
+}
+
+html[data-theme="dark"] .top-year-btn:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme="dark"] .btn-secondary,
+html[data-theme="dark"] .pagination-btn,
+html[data-theme="dark"] .category-pill,
+html[data-theme="dark"] .template-chip,
+html[data-theme="dark"] .batch-print-option-card {
+  background-color: #182235;
+  color: var(--text-main);
+  border-color: var(--border-color);
+}
+
+html[data-theme="dark"] .btn-secondary:hover,
+html[data-theme="dark"] .pagination-btn:hover:not(:disabled),
+html[data-theme="dark"] .batch-print-option-card:hover {
+  background-color: #202d45;
+  border-color: #3b4f73;
+  color: #ffffff;
+}
+
+html[data-theme="dark"] .batch-print-option-card.active {
+  background-color: rgba(59, 130, 246, 0.18);
+  border-color: var(--primary);
+}
+
+html[data-theme="dark"] .btn-outline {
+  color: var(--text-main);
+  border-color: #334155;
+}
+
+html[data-theme="dark"] .btn-outline:hover {
+  background-color: #1e293b;
+  border-color: #475569;
+}
+
+html[data-theme="dark"] .btn-logout {
+  background: rgba(225, 29, 72, 0.18);
+  color: #fda4af;
+  border-color: rgba(244, 63, 94, 0.4);
+}
+
+html[data-theme="dark"] .form-control,
+html[data-theme="dark"] .form-input,
+html[data-theme="dark"] .form-select,
+html[data-theme="dark"] .search-input-box input,
+html[data-theme="dark"] .select-wrapper select,
+html[data-theme="dark"] .batch-table-input {
+  background-color: #0f172a;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+html[data-theme="dark"] .form-control::placeholder,
+html[data-theme="dark"] .search-input-box input::placeholder {
+  color: #64748b;
+}
+
+html[data-theme="dark"] .form-control:focus,
+html[data-theme="dark"] .form-input:focus,
+html[data-theme="dark"] .form-select:focus,
+html[data-theme="dark"] .search-input-box input:focus,
+html[data-theme="dark"] .select-wrapper select:focus {
+  background-color: #0b1120;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+}
+
+html[data-theme="dark"] .data-table th {
+  background-color: #162033;
+  color: #cbd5e1;
+  border-bottom-color: var(--border-color);
+}
+
+html[data-theme="dark"] .data-table td {
+  border-bottom-color: #1e293b;
+  color: #e2e8f0;
+}
+
+html[data-theme="dark"] .data-table tbody tr:hover {
+  background-color: #1a263d;
+}
+
+html[data-theme="dark"] .nomor-agenda-badge {
+  background-color: #1e293b;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+html[data-theme="dark"] .nomor-surat-badge {
+  background-color: rgba(59, 130, 246, 0.2);
+  color: #93c5fd;
+}
+
+html[data-theme="dark"] .tag-pic,
+html[data-theme="dark"] .badge-diff-old,
+html[data-theme="dark"] .badge-diff-unchanged {
+  background-color: #1e293b;
+  color: #cbd5e1;
+  border-color: #334155;
+}
+
+html[data-theme="dark"] .nomor-preview-box {
+  background-color: #0f172a;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+html[data-theme="dark"] .nomor-preview-box.highlight {
+  background-color: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+html[data-theme="dark"] .btn-drive-link,
+html[data-theme="dark"] .btn-drive-header,
+html[data-theme="dark"] .drive-link-badge,
+html[data-theme="dark"] .status-badge.status-active {
+  background-color: rgba(16, 185, 129, 0.16) !important;
+  color: #6ee7b7 !important;
+  border-color: rgba(16, 185, 129, 0.45) !important;
+}
+
+html[data-theme="dark"] .btn-drive-mini {
+  background-color: #1e293b;
+  color: #cbd5e1;
+  border-color: #334155;
+}
+
+html[data-theme="dark"] .btn-print-direct,
+html[data-theme="dark"] .btn-table-action.btn-print-action {
+  background-color: rgba(59, 130, 246, 0.18);
+  color: #93c5fd;
+  border-color: rgba(59, 130, 246, 0.4);
+}
+
+html[data-theme="dark"] .batch-action-bar {
+  background-color: rgba(37, 99, 235, 0.16);
+  border-color: rgba(96, 165, 250, 0.35);
+}
+
+html[data-theme="dark"] .batch-bar-text {
+  color: #93c5fd;
+}
+
+html[data-theme="dark"] .upload-dropzone {
+  background-color: rgba(59, 130, 246, 0.08);
+  border-color: rgba(96, 165, 250, 0.45);
+  color: var(--text-main);
+}
+
+html[data-theme="dark"] .upload-dropzone:hover {
+  background-color: rgba(59, 130, 246, 0.16);
+}
+
+html[data-theme="dark"] .code-pill {
+  background-color: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+}
+
+html[data-theme="dark"] .template-chip .chip-code {
+  background-color: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
+}
+
+html[data-theme="dark"] .step-pill {
+  background-color: rgba(99, 102, 241, 0.22);
+  color: #c7d2fe;
+}
+
+html[data-theme="dark"] .security-note {
+  background-color: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+}
+
+html[data-theme="dark"] .bar-track,
+html[data-theme="dark"] .batch-download-progress-track {
+  background-color: #243045;
+}
+
+html[data-theme="dark"] .toast {
+  background-color: #162033;
+  color: #f1f5f9;
+  border-color: #2e3d59;
+}
+
+/* Dark Mode untuk Layar Login */
+html[data-theme="dark"] .login-card {
+  background: rgba(17, 24, 39, 0.92);
+  border-color: rgba(148, 163, 184, 0.22);
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.65);
+}
+
+html[data-theme="dark"] .login-main-title {
+  color: #93c5fd;
+}
+
+html[data-theme="dark"] .login-system-title,
+html[data-theme="dark"] .login-remember-checkbox,
+html[data-theme="dark"] .login-card-footer,
+html[data-theme="dark"] .login-card-footer p {
+  color: #94a3b8;
+}
+
+html[data-theme="dark"] .login-field-label {
+  color: #e2e8f0;
+}
+
+html[data-theme="dark"] .login-field-label i {
+  color: #60a5fa;
+}
+
+html[data-theme="dark"] .login-status-pill {
+  background: rgba(59, 130, 246, 0.16);
+  color: #93c5fd;
+  border-color: rgba(96, 165, 250, 0.35);
+}
+
+html[data-theme="dark"] .login-status-pill i {
+  color: #60a5fa;
+}
+
+html[data-theme="dark"] .login-input {
+  background: #0f172a;
+  color: #f8fafc;
+  border-color: #334155;
+}
+
+html[data-theme="dark"] .login-input:focus {
+  background: #0b1120;
+  border-color: #3b82f6;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22);
+}
+
+html[data-theme="dark"] .login-card-footer {
+  border-top-color: #1e293b;
+}
+
+/* Lembar Surat Resmi & Disposisi tetap berupa kertas putih agar akurat untuk pratinjau/cetak */
+html[data-theme="dark"] .disposisi-card,
+html[data-theme="dark"] .official-letter-sheet,
+html[data-theme="dark"] .rekap-bulanan-card {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+@media print {
+  html[data-theme="dark"] body,
+  html[data-theme="dark"] .panel-card,
+  html[data-theme="dark"] .modal-dialog,
+  html[data-theme="dark"] .data-table th,
+  html[data-theme="dark"] .data-table td {
+    background: #ffffff !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+  }
+}
+
 
 
 

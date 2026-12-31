@@ -26,11 +26,25 @@
   <!-- Font Awesome Icons -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   
-  <link rel="stylesheet" href="style.css?v=3.36">
+  <link rel="stylesheet" href="style.css?v=3.37">
+  <script>
+    (function () {
+      try {
+        var savedTheme = localStorage.getItem("sias_theme") || "light";
+        document.documentElement.setAttribute("data-theme", savedTheme);
+        var metaTheme = document.querySelector('meta[name="theme-color"]');
+        if (metaTheme) metaTheme.setAttribute("content", savedTheme === "dark" ? "#0b1120" : "#002b80");
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <!-- ================= PORTAL LOGIN RESMI SMAS YWKA ================= -->
   <div id="loginScreen" class="login-screen">
+    <button type="button" class="btn-login-theme-toggle" id="btnLoginThemeToggle" title="Ubah Tema Terang / Gelap" aria-label="Ubah Tema Terang / Gelap">
+      <i class="fa-solid fa-moon"></i>
+      <span>Dark Mode</span>
+    </button>
     <div class="login-bg-glow glow-1"></div>
     <div class="login-bg-glow glow-2"></div>
 
@@ -226,6 +240,11 @@
           <button class="btn btn-secondary" id="btnQuickCreateMasuk">
             <i class="fa-solid fa-inbox"></i>
             <span>+ Catat Surat Masuk</span>
+          </button>
+
+          <button type="button" class="btn btn-theme-toggle" id="btnThemeToggle" title="Ubah ke Dark Mode" aria-label="Ubah Tema Terang / Gelap">
+            <i class="fa-solid fa-moon" id="themeToggleIcon"></i>
+            <span class="theme-toggle-label" id="themeToggleLabel">Dark</span>
           </button>
 
           <!-- User Profile & Logout -->
@@ -3067,6 +3086,6 @@
   </script>
   <!-- pdf-lib: Untuk menyisipkan watermark ke berkas PDF Surat Masuk sebelum upload ke Drive -->
   <script src="pdf-lib.min.js"></script>
-  <script src="app.js?v=3.36"></script>
+  <script src="app.js?v=3.37"></script>
 </body>
 </html>
