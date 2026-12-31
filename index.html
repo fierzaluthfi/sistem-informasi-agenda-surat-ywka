@@ -3,6 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow, noarchive">
+  <meta name="googlebot" content="noindex, nofollow, noarchive">
   <title>Sistem Informasi Agenda Surat | SMAS YWKA Bandung</title>
   <meta name="description" content="Aplikasi Agenda Surat Keluar & Surat Masuk SMAS YWKA Bandung dengan generator nomor agenda otomatis, template dokumen resmi, upload berkas ke Google Drive, dan sinkronisasi Google Spreadsheet.">
   <link rel="icon" type="image/png" href="favicon.png">
@@ -24,7 +26,7 @@
   <!-- Font Awesome Icons -->
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
   
-  <link rel="stylesheet" href="style.css?v=3.35">
+  <link rel="stylesheet" href="style.css?v=3.36">
 </head>
 <body>
   <!-- ================= PORTAL LOGIN RESMI SMAS YWKA ================= -->
@@ -53,7 +55,7 @@
             <span>Username</span>
           </label>
           <div class="login-input-container">
-            <input type="text" id="loginUsername" class="login-input" placeholder="Masukkan username (cth: admin)" required autocomplete="username" value="admin">
+            <input type="text" id="loginUsername" class="login-input" placeholder="Masukkan username petugas" required autocomplete="username">
           </div>
         </div>
 
@@ -63,7 +65,7 @@
             <span>Password</span>
           </label>
           <div class="login-input-container">
-            <input type="password" id="loginPassword" class="login-input" placeholder="Masukkan password (cth: ywka2026)" required autocomplete="current-password" value="ywka2026">
+            <input type="password" id="loginPassword" class="login-input" placeholder="Masukkan password" required autocomplete="current-password">
             <button type="button" class="btn-toggle-login-pass" id="btnToggleLoginPass" title="Lihat / Sembunyikan Password" aria-label="Toggle password visibility">
               <i class="fa-solid fa-eye" id="iconLoginEye"></i>
             </button>
@@ -81,40 +83,6 @@
           <i class="fa-solid fa-right-to-bracket"></i>
           <span>Masuk ke Sistem</span>
         </button>
-
-        <!-- Live Demo Fast Access Box / Pilihan Pengguna Resmi -->
-        <div class="login-demo-helper">
-          <div class="demo-helper-header">
-            <i class="fa-solid fa-users text-amber"></i>
-            <span>Pilih Pengguna / Akses Cepat:</span>
-          </div>
-          <div class="user-select-chips">
-            <button type="button" class="btn-user-chip" data-user="fierza" title="Masuk sebagai Fierza Luthfi Avjadistia, S.Tr.Kom.">
-              <i class="fa-solid fa-user-shield" style="color: #2563eb;"></i>
-              <div class="user-chip-text">
-                <span class="user-chip-name">Fierza Luthfi Avjadistia, S.Tr.Kom.</span>
-                <span class="user-chip-role">Admin Tata Usaha / IT &bull; <code>fierza</code></span>
-              </div>
-            </button>
-            <button type="button" class="btn-user-chip" data-user="mira" title="Masuk sebagai Mira Andani, S.E">
-              <i class="fa-solid fa-user-tie" style="color: #7c3aed;"></i>
-              <div class="user-chip-text">
-                <span class="user-chip-name">Mira Andani, S.E</span>
-                <span class="user-chip-role">Kepala Urusan Tata Usaha &bull; <code>mira</code></span>
-              </div>
-            </button>
-            <button type="button" class="btn-user-chip" data-user="tristantio" title="Masuk sebagai Tristantio Bierhoff Kurnia, S.Kom.">
-              <i class="fa-solid fa-user-check" style="color: #059669;"></i>
-              <div class="user-chip-text">
-                <span class="user-chip-name">Tristantio Bierhoff Kurnia, S.Kom.</span>
-                <span class="user-chip-role">Staf Tata Usaha / IT &bull; <code>tristantio</code></span>
-              </div>
-            </button>
-          </div>
-          <div class="demo-helper-footer" style="margin-top: 6px; font-size: 11.5px; color: #64748b; text-align: center;">
-            Password default: <code>ywka2026</code> &bull; Klik salah satu nama di atas untuk masuk langsung
-          </div>
-        </div>
       </form>
 
       <div class="login-card-footer">
@@ -3099,6 +3067,6 @@
   </script>
   <!-- pdf-lib: Untuk menyisipkan watermark ke berkas PDF Surat Masuk sebelum upload ke Drive -->
   <script src="pdf-lib.min.js"></script>
-  <script src="app.js?v=3.35"></script>
+  <script src="app.js?v=3.36"></script>
 </body>
 </html>

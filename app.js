@@ -8,7 +8,7 @@
 // Pembersihan Cache Versi Baru Otomatis (Mencegah Stale Corrupted LocalStorage)
 (function () {
   try {
-    const CURRENT_VERSION = "3.35";
+    const CURRENT_VERSION = "3.36";
     const savedVersion = localStorage.getItem("sias_app_version");
     if (savedVersion !== CURRENT_VERSION) {
       localStorage.removeItem("cache_surat_masuk_2026");
@@ -1114,7 +1114,6 @@ function initAuthModule() {
   const checkRemember = document.getElementById("loginRememberMe");
   const btnTogglePass = document.getElementById("btnToggleLoginPass");
   const iconEye = document.getElementById("iconLoginEye");
-  const btnAutofill = document.getElementById("btnAutofillDemo");
   const loginCard = document.querySelector(".login-card");
 
   const btnLogout = document.getElementById("btnLogout");
@@ -1148,34 +1147,6 @@ function initAuthModule() {
       iconSettingsPass.className = isPass ? "fa-solid fa-eye-slash" : "fa-solid fa-eye";
     });
   }
-
-  // 3. Tombol Akses Cepat Live Demo & Pilihan Akun Petugas
-  if (btnAutofill && inputUsername && inputPassword && formLogin) {
-    btnAutofill.addEventListener("click", () => {
-      inputUsername.value = AUTH_CONFIG.defaultUsername;
-      inputPassword.value = getActiveAdminPassword();
-      if (checkRemember) checkRemember.checked = true;
-      showToast("⚡ Akses Demo Cepat diisi otomatis!", "info");
-      setTimeout(() => {
-        formLogin.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
-      }, 200);
-    });
-  }
-
-  const userChips = document.querySelectorAll(".btn-user-chip");
-  userChips.forEach(chip => {
-    chip.addEventListener("click", () => {
-      const uName = chip.getAttribute("data-user");
-      const matched = findUserByUsername(uName);
-      if (inputUsername) inputUsername.value = matched.username;
-      if (inputPassword) inputPassword.value = getActiveAdminPassword();
-      if (checkRemember) checkRemember.checked = true;
-      showToast(`⚡ Mengisi login sebagai: ${matched.name}`, "info");
-      setTimeout(() => {
-        formLogin.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
-      }, 200);
-    });
-  });
 
   // --- KEAMANAN CYBER: RATE LIMITING & ANTI-BRUTE FORCE LOGIN ---
   const MAX_LOGIN_ATTEMPTS = 5;
@@ -1277,6 +1248,8 @@ function initAuthModule() {
     sessionStorage.removeItem(AUTH_CONFIG.sessionKey);
     localStorage.removeItem("sias_current_user");
     sessionStorage.removeItem("sias_current_user");
+    if (inputUsername) inputUsername.value = "";
+    if (inputPassword) inputPassword.value = "";
     showToast("👋 Anda berhasil keluar (Logout) dari sistem.", "info");
     checkAuthState();
   }

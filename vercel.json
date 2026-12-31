@@ -41,6 +41,10 @@
           "value": "nosniff"
         },
         {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow, noarchive, nosnippet, noimageindex"
+        },
+        {
           "key": "X-Frame-Options",
           "value": "DENY"
         },
